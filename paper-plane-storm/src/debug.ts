@@ -3,7 +3,7 @@
 import { Config, defaultConfig } from './config';
 import { Game } from './game';
 
-const STORE = 'paper-plane-storm.tuning.v3';
+const STORE = 'paper-plane-storm.tuning.v4';
 
 type Field =
   | { label: string; path: string; min: number; max: number; step: number }
@@ -43,6 +43,10 @@ const SECTIONS: Section[] = [
       { label: '공기 저항', path: 'flight.drag', min: 0.2, max: 3, step: 0.1 },
       { label: '실속 속도', path: 'flight.stallSpeed', min: 0, max: 100, step: 5 },
       { label: '누르고 끄는 거리(최대 기수)', path: 'plane.stickRange', min: 20, max: 200, step: 5 },
+      { label: '상승기류·햇살 속도 받쳐 주기', path: 'flight.liftBoost', min: 0, max: 300, step: 10 },
+      { label: '카메라 기준 위치 x', path: 'plane.homeX', min: 60, max: 240, step: 5 },
+      { label: '카메라가 안 따라가는 범위', path: 'plane.camDead', min: 0, max: 150, step: 5 },
+      { label: '카메라 따라가는 세기', path: 'plane.camPull', min: 0, max: 8, step: 0.25 },
       { label: '공기 기둥 간격(초)', path: 'flight.thermalEvery', min: 1.5, max: 12, step: 0.5 },
       { label: '상승기류 세기 px/s', path: 'flight.thermalLift', min: 20, max: 200, step: 5 },
       { label: '하강기류 세기 px/s', path: 'flight.thermalSink', min: 0, max: 150, step: 5 },

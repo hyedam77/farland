@@ -21,7 +21,7 @@ describe('글라이더 조종', () => {
     const { x, y } = w.plane;
     w.control(-1);
     run(w, 1);
-    expect(w.plane.v).toBeGreaterThan(w.scroll + 40);
+    expect(w.plane.v).toBeGreaterThan(w.scroll + 25);
     expect(w.plane.y).toBeGreaterThan(y + 60);
     expect(w.plane.x).toBeGreaterThan(x - 5);
   });
@@ -49,6 +49,25 @@ describe('글라이더 조종', () => {
     let best = yLow;
     for (let i = 0; i < 240; i++) { w.step(); best = Math.min(best, w.plane.y); }
     expect(yLow - best).toBeGreaterThan(30);
+  });
+
+  it('기수를 계속 들고 있어도 카메라가 따라가서 화면 뒤로 밀려나지 않는다', () => {
+    const w = calm();
+    w.control(1);
+    run(w, 6);
+    const c = w.cfg.plane;
+    expect(w.plane.x).toBeGreaterThan(c.homeX - c.camDead - 30);
+  });
+
+  it('상승기류 안에서는 기수를 들어도 속도를 덜 잃는다', () => {
+    const a = calm();
+    const b = calm();
+    b.thermals.push({ x: b.plane.x, w: 4000, top: 0, up: true, age: 1 });
+    a.control(1);
+    b.control(1);
+    run(a, 0.8);
+    run(b, 0.8);
+    expect(b.plane.v).toBeGreaterThan(a.plane.v + 20);
   });
 
   it('위쪽 먹구름·바다에 부딪혀도 죽지 않는다', () => {

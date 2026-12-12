@@ -36,6 +36,7 @@ export interface StepEnv {
   airVy: number; // 이번 스텝 공기 흐름(돌풍·상승/하강기류) 세로 속도
   inSun: boolean;
   scroll: number; // 세상이 흐르는 속도 = 평소 활공 속도
+  boost: number; // 0~1, 상승기류·햇살 안이면 속도를 받쳐 줌
 }
 
 /** 한 스텝 이동. 반환: 이동 전 위치(선분 판정용) */
@@ -55,6 +56,8 @@ export function stepPlane(cfg: Config, p: PlaneState, dt: number, env: StepEnv):
 
   // 속도: 숙이면 빨라지고 들면 느려짐, 공기 저항으로 평소 속도에 가까워짐
   p.v += (-f.gravity * Math.sin(p.pitch) - f.drag * (p.v - env.scroll)) * dt;
+  // 따뜻한 공기가 받쳐 주면 기수를 들어도 속도를 덜 잃음 (평소 속도까지 채워 줌)
+  if (env.boost > 0 && p.v < env.scroll * 1.3) p.v += f.liftBoost * env.boost * dt;
   p.v = Math.max(20, Math.min(f.maxSpeed, p.v));
 
   // 햇살 구멍 처짐 전환

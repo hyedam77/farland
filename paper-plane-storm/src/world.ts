@@ -181,6 +181,23 @@ export class World {
     return r > 0 && Math.hypot(x - s.x, y - s.y) < r;
   }
 
+  /** 카메라 따라가기. 비행기와 모든 위험 요소를 같은 만큼 옮기므로 판정은 그대로다. */
+  camV = 0;
+  private cameraShift(dt: number): number {
+    const c = this.cfg.plane;
+    const off = c.homeX - this.plane.x;
+    const ex = Math.abs(off) - c.camDead;
+    if (ex <= 0) { this.camV = 0; return 0; }
+    const d = Math.sign(off) * ex * Math.min(1, c.camPull * dt);
+    this.camV = d / dt;
+    this.plane.x += d;
+    for (const o of this.drops) o.x += d;
+    for (const o of this.bolts) o.x += d;
+    for (const o of this.thermals) o.x += d;
+    if (this.sun) this.sun.x += d;
+    return d;
+  }
+
   /** (x,y)에서 공기 기둥이 주는 세로 속도. dt초 뒤 위치를 보려면 shift = 흐른 거리 */
   thermalVy(x: number, y: number, shift = 0): number {
     let v = 0;
@@ -228,8 +245,14 @@ export class World {
     // 2~3. 비행기 이동 + 벽
     const inSunNow = this.inSun(this.plane.x, this.plane.y);
     const gv = this.gustVy();
-    const air = gv + this.thermalVy(this.plane.x, this.plane.y);
-    const { px, py } = stepPlane(cfg, this.plane, dt, { wet: this.wet, airVy: air, inSun: inSunNow, scroll: this.scroll });
+    const thermal = this.thermalVy(this.plane.x, this.plane.y);
+    const air = gv + thermal;
+    const boost = Math.max(inSunNow ? 1 : 0, Math.min(1, Math.max(0, -thermal) / cfg.flight.thermalLift));
+    const stepped = stepPlane(cfg, this.plane, dt, { wet: this.wet, airVy: air, inSun: inSunNow, scroll: this.scroll, boost });
+    // 카메라가 비행기를 부드럽게 따라감: 너무 뒤(또는 앞)로 가면 화면 전체를 함께 옮김
+    const shift = this.cameraShift(dt);
+    const px = stepped.px + shift;
+    const py = stepped.py;
     if (this.invuln > 0) this.invuln -= dt;
 
     // 4. 위험 요소 갱신
@@ -697,10 +720,12 @@ export class World {
         if (t >= react) p.target = plan[Math.min(plan.length - 1, Math.floor((t - react) / 0.5))];
         if (sun) sun.x = this.sun!.x - sunVx * t;
         const inS = sun ? this.inSun(p.x, p.y, sun, sun.age + t) : false;
-        const g = (gust ? this.gustVy(gust, gust.age + t) : 0) + this.thermalVy(p.x, p.y, scroll * t);
+        const th = this.thermalVy(p.x, p.y, scroll * t);
+        const g = (gust ? this.gustVy(gust, gust.age + t) : 0) + th;
+        const boost = Math.max(inS ? 1 : 0, Math.min(1, Math.max(0, -th) / cfg.flight.thermalLift));
         const ox = p.x;
         const oy = p.y;
-        stepPlane(cfg, p, STEP, { wet: worstWet, airVy: g, inSun: inS, scroll });
+        stepPlane(cfg, p, STEP, { wet: worstWet, airVy: g, inSun: inS, scroll, boost });
         t += STEP;
         for (const b of bolts) {
           if (t >= b.strikeAt && t - STEP < b.strikeAt + cfg.bolt.strikeTime) {

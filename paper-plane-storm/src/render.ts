@@ -195,7 +195,7 @@ export class Renderer {
 
     const playing = g.state !== 'title';
     // 세상이 흐르는 속도 (멈춘 화면에서는 배경도 멈춤)
-    const speed = g.state === 'title' ? 110 : g.state === 'play' ? w.scroll : g.state === 'dying' ? w.scroll * 0.4 : 0;
+    const speed = g.state === 'title' ? 110 : g.state === 'play' ? w.scroll - w.camV : g.state === 'dying' ? w.scroll * 0.4 : 0;
     this.drawSky(w, dt, speed);
     if (playing) {
       this.drawThermals(w);
