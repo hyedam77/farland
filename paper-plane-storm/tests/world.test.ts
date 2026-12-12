@@ -11,11 +11,11 @@ describe('대시', () => {
   it('보송 상태 대시는 약 140px 이동한다', () => {
     const cfg = defaultConfig();
     const p = newPlane(cfg);
-    startDash(cfg, p, 0, { dx: 1, dy: 0, len: 100 });
-    const x0 = p.x;
-    for (let i = 0; i < 120; i++) stepPlane(cfg, p, STEP, { wet: 0, gustVx: 0, inSun: false });
-    expect(p.x - x0).toBeGreaterThan(130);
-    expect(p.x - x0).toBeLessThanOrEqual(141);
+    startDash(cfg, p, 0, { dx: 0, dy: -1, len: 100 });
+    const y0 = p.y;
+    for (let i = 0; i < 120; i++) stepPlane(cfg, p, STEP, { wet: 0, gustVy: 0, inSun: false });
+    expect(y0 - p.y).toBeGreaterThan(130);
+    expect(y0 - p.y).toBeLessThanOrEqual(141);
   });
 
   it('쿨다운 중 스와이프는 버퍼에 남았다가 실행된다 (마지막 입력 우선)', () => {
@@ -35,8 +35,8 @@ describe('대시', () => {
     const cfg = defaultConfig();
     cfg.curve.rainScale = 0;
     const w = new World(cfg, 1);
-    for (let i = 0; i < 5; i++) { w.swipe({ dx: -1, dy: 0, len: 50 }); run(w, 0.3); }
-    expect(w.plane.x).toBe(cfg.plane.radius);
+    for (let i = 0; i < 5; i++) { w.swipe({ dx: 0, dy: -1, len: 50 }); run(w, 0.3); }
+    expect(w.plane.y).toBe(cfg.plane.radius);
     expect(w.dead).toBeNull();
   });
 });
@@ -46,8 +46,8 @@ describe('젖음', () => {
     const cfg = defaultConfig();
     cfg.curve.rainScale = 0;
     const w = new World(cfg, 1);
-    w.drops.push({ x: w.plane.x, y: w.plane.y - 2, vy: 0, r: 4, pattern: 'scatter', passed: false });
-    w.drops.push({ x: w.plane.x, y: w.plane.y + 2, vy: 0, r: 4, pattern: 'scatter', passed: false });
+    w.drops.push({ x: w.plane.x, y: w.plane.y - 2, vx: 0, vy: 0, r: 4, pattern: 'scatter', passed: false });
+    w.drops.push({ x: w.plane.x, y: w.plane.y + 2, vx: 0, vy: 0, r: 4, pattern: 'scatter', passed: false });
     w.step();
     expect(w.wet).toBe(8);
     expect(w.drops.length).toBe(0);
@@ -58,7 +58,7 @@ describe('젖음', () => {
     cfg.curve.rainScale = 0;
     cfg.debug.startWet = 95;
     const w = new World(cfg, 1);
-    w.drops.push({ x: w.plane.x, y: w.plane.y, vy: 0, r: 4, pattern: 'scatter', passed: false });
+    w.drops.push({ x: w.plane.x, y: w.plane.y, vx: 0, vy: 0, r: 4, pattern: 'scatter', passed: false });
     w.step();
     expect(w.dead).toBe('crash');
   });
@@ -101,7 +101,8 @@ describe('번개', () => {
     cfg.curve.rainScale = 0;
     const w = new World(cfg, 1);
     w.nextSun = Infinity;
-    w.bolts.push({ x: w.plane.x, age: 0, strikeAt: 0.5, kind: 'bolt1', struck: false, fallback: false });
+    // 번개 자리는 세상과 함께 흘러오므로, 0.5초 뒤 비행기 위치에 오도록 앞쪽에 둔다
+    w.bolts.push({ x: w.plane.x + w.scroll * 0.5, age: 0, strikeAt: 0.5, kind: 'bolt1', struck: false, fallback: false });
     run(w, 0.3);
     expect(w.dead).toBeNull();
     run(w, 0.3);

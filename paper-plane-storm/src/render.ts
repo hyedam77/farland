@@ -43,7 +43,11 @@ export class Renderer {
   sunFlash = 0;
   dryText = 0;
   t = 0;
-  clouds = Array.from({ length: 6 }, (_, i) => ({ x: (i * 83) % W, y: 20 + (i * 37) % 70, r: 40 + (i * 17) % 30, s: 4 + (i % 3) * 3 }));
+  camX = 0;
+  pitch = 0;
+  lastP: { x: number; y: number } | null = null;
+  trail: { x: number; y: number; life: number }[] = [];
+  winds: { x: number; y: number; len: number; v: number }[] = [];
   confettiDone = false;
   debug = false;
   drag: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -147,18 +151,24 @@ export class Renderer {
     ctx.rect(0, 0, W, H);
     ctx.clip();
 
-    this.drawSky(w, dt);
     const playing = g.state !== 'title';
+    // 세상이 흐르는 속도 (멈춘 화면에서는 배경도 멈춤)
+    const speed = g.state === 'title' ? 110 : g.state === 'play' ? w.scroll : g.state === 'dying' ? w.scroll * 0.4 : 0;
+    this.drawSky(w, dt, speed);
     if (playing) {
       this.drawSun(w);
       this.drawBolts(w, false);
-      this.drawRain(w);
+      this.drawCeiling(w);
+      this.drawWind(dt, speed);
+      this.drawRain(w, speed);
       this.drawGust(w);
       this.updateParticles(w, dt, g);
-      this.drawPlane(g, dt);
+      this.drawPlane(g, dt, speed);
       this.drawBolts(w, true);
       if (this.debug) this.drawDebugWorld(g);
     } else {
+      this.drawCeiling(w);
+      this.drawWind(dt, speed);
       this.drawTitle(g);
     }
 
@@ -177,26 +187,83 @@ export class Renderer {
     ctx.restore();
   }
 
-  // ---------- 배경 ----------
-  private drawSky(w: World, dt: number) {
+  // ---------- 배경 (원근 레이어) ----------
+  private drawSky(w: World, dt: number, speed: number) {
     const ctx = this.ctx;
+    this.camX += speed * dt;
+    const cam = this.camX;
+    const sea = w.cfg.world.seaTop;
     const dark = Math.min(1, w.time / 180);
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, mix('#4d6a99', '#232b45', dark));
-    g.addColorStop(1, mix('#a9c3e0', '#55658a', dark));
+    const g = ctx.createLinearGradient(0, 0, 0, sea);
+    g.addColorStop(0, mix('#41557d', '#1c2238', dark));
+    g.addColorStop(0.6, mix('#7f9cc4', '#3e4b6b', dark));
+    g.addColorStop(1, mix('#c9d8ea', '#6b7894', dark));
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-    // 번개 전조 때 구름 번쩍임
-    const tele = w.bolts.some((b) => w.boltPhase(b) === 'tele');
-    for (const c of this.clouds) {
-      c.x += c.s * dt;
-      if (c.x - c.r > W) c.x = -c.r;
-      const flick = tele && Math.sin(this.t * 40 + c.y) > 0.6 ? 0.25 : 0;
-      ctx.fillStyle = `rgba(${mixRgb([70, 80, 110], [200, 210, 240], flick * 3)},0.55)`;
+    ctx.fillRect(0, 0, W, sea);
+
+    // 먼 산·섬 (아주 느리게)
+    ctx.fillStyle = mix('#7d8fb0', '#3a4560', dark);
+    ctx.beginPath();
+    ctx.moveTo(0, sea);
+    for (let x = 0; x <= W; x += 6) {
+      const wx = x + cam * 0.08;
+      const h = 26 + 18 * Math.sin(wx * 0.012) + 12 * Math.sin(wx * 0.031 + 1.3) + 8 * Math.sin(wx * 0.07);
+      ctx.lineTo(x, sea - Math.max(0, h));
+    }
+    ctx.lineTo(W, sea);
+    ctx.fill();
+
+    // 중간 구름 (느리게)
+    for (let i = 0; i < 7; i++) {
+      const span = W + 200;
+      const x = (((i * 137 - cam * 0.3) % span) + span) % span - 100;
+      const y = 120 + ((i * 89) % 330);
+      const r = 28 + ((i * 23) % 26);
+      ctx.fillStyle = `rgba(${mixRgb([150, 165, 195], [70, 80, 110], dark)},0.35)`;
       ctx.beginPath();
-      ctx.ellipse(c.x, c.y, c.r * 1.4, c.r * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y, r * 1.8, r * 0.55, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + r * 0.8, y - r * 0.25, r, r * 0.45, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // 바다 (세상과 같은 속도)
+    const sg = ctx.createLinearGradient(0, sea, 0, H);
+    sg.addColorStop(0, mix('#4f7fa8', '#22324c', dark));
+    sg.addColorStop(1, mix('#28496b', '#111a2a', dark));
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, sea, W, H - sea);
+    ctx.strokeStyle = 'rgba(220,235,255,0.35)';
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 3; row++) {
+      const y = sea + 8 + row * 12;
+      const sp = 1 + row * 0.4;
+      ctx.beginPath();
+      for (let x = -20; x <= W + 20; x += 34) {
+        const wx = x - ((cam * sp) % 34);
+        ctx.moveTo(wx, y);
+        ctx.quadraticCurveTo(wx + 8, y - 4, wx + 16, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  /** 위쪽 먹구름 천장 (번개가 여기서 내려옴) */
+  private drawCeiling(w: World) {
+    const ctx = this.ctx;
+    const cam = this.camX;
+    const tele = w.bolts.some((b) => w.boltPhase(b) === 'tele');
+    const flick = tele && Math.sin(this.t * 37) > 0.3 ? 1 : 0;
+    const dark = Math.min(1, w.time / 180);
+    ctx.fillStyle = `rgb(${mixRgb(mixRgb3([88, 98, 128], [40, 44, 64], dark), [170, 180, 215], flick * 0.6)})`;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let x = 0; x <= W; x += 5) {
+      const wx = x + cam * 0.7;
+      const h = 38 + 10 * Math.sin(wx * 0.045) + 7 * Math.sin(wx * 0.11 + 2) + 4 * Math.sin(wx * 0.23);
+      ctx.lineTo(x, h);
+    }
+    ctx.lineTo(W, 0);
+    ctx.fill();
   }
 
   private drawSun(w: World) {
@@ -205,42 +272,40 @@ export class Renderer {
     const ctx = this.ctx;
     const c = w.cfg.sun;
     if (sun.age < c.warn) {
-      // 예고: 구름이 밝아짐
+      // 예고: 구름 틈이 밝아짐
       const a = sun.age / c.warn;
-      const g = ctx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, c.r0 * 1.4);
-      g.addColorStop(0, `rgba(255,240,180,${0.35 * a + 0.1 * Math.sin(this.t * 10)})`);
-      g.addColorStop(1, 'rgba(255,240,180,0)');
+      const g = ctx.createRadialGradient(sun.x, 30, 0, sun.x, 30, 70);
+      g.addColorStop(0, `rgba(255,235,170,${0.5 * a + 0.15 * Math.sin(this.t * 10)})`);
+      g.addColorStop(1, 'rgba(255,235,170,0)');
       ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(sun.x, sun.y, c.r0 * 1.4, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(sun.x - 70, 0, 140, 100);
       return;
     }
     const r = w.sunRadius(sun);
     if (r <= 0) return;
-    // 위로 뻗는 햇살 기둥
-    const beam = ctx.createLinearGradient(sun.x, 0, sun.x, sun.y);
-    beam.addColorStop(0, 'rgba(255,230,150,0.0)');
-    beam.addColorStop(1, 'rgba(255,230,150,0.18)');
+    // 구름 틈에서 비스듬히 내려오는 햇살
+    const topX = sun.x + 40;
+    const beam = ctx.createLinearGradient(topX, 0, sun.x, sun.y);
+    beam.addColorStop(0, 'rgba(255,230,150,0.35)');
+    beam.addColorStop(1, 'rgba(255,230,150,0.12)');
     ctx.fillStyle = beam;
     ctx.beginPath();
-    ctx.moveTo(sun.x - r * 0.6, 0);
-    ctx.lineTo(sun.x + r * 0.6, 0);
+    ctx.moveTo(topX - r * 0.5, 0);
+    ctx.lineTo(topX + r * 0.5, 0);
     ctx.lineTo(sun.x + r, sun.y);
     ctx.lineTo(sun.x - r, sun.y);
     ctx.fill();
-    // 테두리 위험 띠
     if (!sun.first) {
-      ctx.strokeStyle = 'rgba(120,160,220,0.25)';
+      ctx.strokeStyle = 'rgba(120,160,220,0.22)';
       ctx.lineWidth = c.ring;
       ctx.beginPath();
       ctx.arc(sun.x, sun.y, r + c.ring / 2, 0, Math.PI * 2);
       ctx.stroke();
     }
     const g = ctx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, r);
-    g.addColorStop(0, 'rgba(255,245,200,0.95)');
-    g.addColorStop(0.7, 'rgba(255,214,110,0.75)');
-    g.addColorStop(1, 'rgba(255,190,80,0.35)');
+    g.addColorStop(0, 'rgba(255,248,210,0.9)');
+    g.addColorStop(0.7, 'rgba(255,214,110,0.6)');
+    g.addColorStop(1, 'rgba(255,190,80,0.25)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(sun.x, sun.y, r, 0, Math.PI * 2);
@@ -256,66 +321,74 @@ export class Renderer {
   private drawBolts(w: World, front: boolean) {
     const ctx = this.ctx;
     const bw = w.cfg.bolt.width;
+    const sea = w.cfg.world.seaTop;
     for (const b of w.bolts) {
       const ph = w.boltPhase(b);
       if (!front && ph === 'tele') {
         const k = b.age / b.strikeAt;
         const blink = 0.5 + 0.5 * Math.sin(this.t * (12 + k * 30));
-        ctx.fillStyle = `rgba(255,245,150,${0.12 + 0.22 * blink * (0.5 + k)})`;
-        ctx.fillRect(b.x - bw / 2, 0, bw, H);
+        // 구름 속에서 번쩍이는 빛
+        const cg = ctx.createRadialGradient(b.x, 30, 0, b.x, 30, 60);
+        cg.addColorStop(0, `rgba(255,250,200,${0.5 + 0.4 * blink})`);
+        cg.addColorStop(1, 'rgba(255,250,200,0)');
+        ctx.fillStyle = cg;
+        ctx.fillRect(b.x - 60, 0, 120, 90);
+        ctx.fillStyle = `rgba(255,245,150,${0.1 + 0.2 * blink * (0.5 + k)})`;
+        ctx.fillRect(b.x - bw / 2, 0, bw, sea);
         ctx.strokeStyle = `rgba(255,235,90,${0.6 + 0.4 * blink})`;
         ctx.setLineDash([12, 6]);
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(b.x - bw / 2, 0); ctx.lineTo(b.x - bw / 2, H);
-        ctx.moveTo(b.x + bw / 2, 0); ctx.lineTo(b.x + bw / 2, H);
+        ctx.moveTo(b.x - bw / 2, 0); ctx.lineTo(b.x - bw / 2, sea);
+        ctx.moveTo(b.x + bw / 2, 0); ctx.lineTo(b.x + bw / 2, sea);
         ctx.stroke();
         ctx.setLineDash([]);
-        // 남은 시간 바
+        // 남은 시간 (바다 위 표시)
         ctx.fillStyle = 'rgba(255,240,120,0.9)';
-        ctx.fillRect(b.x - bw / 2, 0, bw * (1 - k), 4);
+        ctx.fillRect(b.x - bw / 2, sea - 4, bw * (1 - k), 4);
       }
       if (!front && ph === 'scorch') {
         const a = 1 - (b.age - b.strikeAt) / (w.cfg.bolt.strikeTime + w.cfg.bolt.scorchTime);
-        ctx.fillStyle = `rgba(60,40,80,${0.35 * a})`;
-        ctx.fillRect(b.x - bw / 2, 0, bw, H);
+        ctx.fillStyle = `rgba(60,40,80,${0.3 * a})`;
+        ctx.fillRect(b.x - bw / 2, 0, bw, sea);
       }
       if (front && ph === 'strike') {
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
-        ctx.fillRect(b.x - bw / 2, 0, bw, H);
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillRect(b.x - bw / 2, 0, bw, sea);
         ctx.strokeStyle = '#fffbe0';
-        ctx.lineWidth = 5;
+        ctx.lineWidth = 6;
         ctx.beginPath();
-        let x = b.x;
-        ctx.moveTo(x, 0);
-        for (let y = 0; y < H; y += 40) {
-          x = b.x + Math.sin(y * 0.13 + b.age * 50) * bw * 0.3;
-          ctx.lineTo(x, y + 40);
+        ctx.moveTo(b.x, 20);
+        for (let y = 20; y < sea; y += 36) {
+          const x = b.x + Math.sin(y * 0.13 + b.age * 50) * bw * 0.3;
+          ctx.lineTo(x, y + 36);
         }
         ctx.stroke();
+        // 바다에 튀는 빛
+        ctx.fillStyle = 'rgba(255,255,230,0.8)';
+        ctx.beginPath();
+        ctx.ellipse(b.x, sea, bw * 0.7, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
 
-  private drawRain(w: World) {
+  private drawRain(w: World, speed: number) {
     const ctx = this.ctx;
-    const tilt = w.gustVx() * w.cfg.gust.rainTilt;
-    ctx.strokeStyle = 'rgba(200,225,255,0.85)';
-    ctx.lineWidth = 2;
+    const gv = w.gustVy() * 0.6;
+    ctx.strokeStyle = 'rgba(205,228,255,0.8)';
+    ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
     for (const d of w.drops) {
-      const len = d.vy * 0.045;
-      ctx.moveTo(d.x - (tilt / d.vy) * len, d.y - len);
+      // 화면에서 보이는 실제 움직임 방향으로 빗줄기를 그림
+      const vx = d.vx - speed;
+      const vy = d.vy + gv;
+      const k = 0.035;
+      ctx.moveTo(d.x - vx * k, d.y - vy * k);
       ctx.lineTo(d.x, d.y);
     }
     ctx.stroke();
-    ctx.fillStyle = 'rgba(220,240,255,0.95)';
-    for (const d of w.drops) {
-      ctx.beginPath();
-      ctx.arc(d.x, d.y, 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   private drawGust(w: World) {
@@ -323,28 +396,28 @@ export class Renderer {
     if (!g) return;
     const ctx = this.ctx;
     const warn = w.cfg.gust.warn;
-    const fromX = g.dir > 0 ? 0 : W;
+    const up = g.dir < 0;
     if (g.age < warn) {
-      // 예고: 바람이 오는 쪽 가장자리에 줄무늬 + 화살표
+      // 예고: 바람이 시작되는 쪽(아래=상승 기류, 위=하강 기류)에 화살표
       const a = 0.4 + 0.4 * Math.sin(this.t * 14);
-      ctx.fillStyle = `rgba(220,240,255,${a * 0.5})`;
-      for (let i = 0; i < 7; i++) {
-        const y = 120 + i * 60 + ((this.t * 80) % 60);
-        const len = 20 + (g.age / warn) * 40;
-        ctx.fillRect(g.dir > 0 ? 0 : W - len, y, len, 3);
-      }
       ctx.fillStyle = `rgba(255,255,255,${a + 0.2})`;
-      ctx.beginPath();
-      const ax = g.dir > 0 ? 26 : W - 26;
-      ctx.moveTo(ax + g.dir * 16, H / 2);
-      ctx.lineTo(ax - g.dir * 10, H / 2 - 14);
-      ctx.lineTo(ax - g.dir * 10, H / 2 + 14);
-      ctx.fill();
+      const ay = up ? w.cfg.world.seaTop - 40 : 90;
+      for (const ax of [W * 0.25, W * 0.5, W * 0.75]) {
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + g.dir * 16);
+        ctx.lineTo(ax - 14, ay - g.dir * 10);
+        ctx.lineTo(ax + 14, ay - g.dir * 10);
+        ctx.fill();
+      }
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(up ? '상승 기류' : '하강 기류', W / 2, ay + (up ? -24 : 34));
       return;
     }
-    const f = Math.abs(w.gustVx()) / w.cfg.gust.force;
-    if (Math.random() < f * 0.8) {
-      this.particles.push({ x: fromX, y: Math.random() * H, vx: g.dir * (500 + Math.random() * 200), vy: 0, life: 0, max: 0.9, size: 1.5, color: 'rgba(235,245,255,0.5)', kind: 'streak' });
+    const f = Math.abs(w.gustVy()) / w.cfg.gust.force;
+    if (Math.random() < f * 0.9) {
+      const sy = up ? w.cfg.world.seaTop : 0;
+      this.particles.push({ x: Math.random() * W, y: sy, vx: -60, vy: g.dir * (400 + Math.random() * 200), life: 0, max: 1.4, size: 1.5, color: 'rgba(235,245,255,0.45)', kind: 'streak' });
     }
   }
 
@@ -352,13 +425,13 @@ export class Renderer {
     const ctx = this.ctx;
     const p = w.plane;
     const stage = Math.min(3, wetStage(w.cfg, w.wet));
-    // 물방울 떨어짐
-    if (g.state === 'play' && Math.random() < [0, 0.08, 0.2, 0.4][stage]) {
-      this.particles.push({ x: p.x + (Math.random() - 0.5) * 16, y: p.y + 4, vx: 0, vy: 60, life: 0, max: 0.6, size: 2, color: '#8cc8ff', kind: 'dot' });
+    // 젖은 비행기에서 물방울이 뒤로 떨어짐
+    if (g.state === 'play' && Math.random() < [0, 0.1, 0.25, 0.5][stage]) {
+      this.particles.push({ x: p.x - 10, y: p.y + 4, vx: -w.scroll * 0.8, vy: 40, life: 0, max: 0.7, size: 2, color: '#8cc8ff', kind: 'dot' });
     }
     // 햇살 안 김
-    if (g.state === 'play' && w.wasInSun && w.wet > 0 && Math.random() < 0.5) {
-      this.particles.push({ x: p.x + (Math.random() - 0.5) * 18, y: p.y - 4, vx: (Math.random() - 0.5) * 20, vy: -40, life: 0, max: 0.8, size: 5, color: 'rgba(255,255,255,0.5)', kind: 'steam' });
+    if (g.state === 'play' && w.wasInSun && w.wet > 0 && Math.random() < 0.6) {
+      this.particles.push({ x: p.x + (Math.random() - 0.5) * 18, y: p.y - 4, vx: -w.scroll * 0.5, vy: -40, life: 0, max: 0.8, size: 5, color: 'rgba(255,255,255,0.5)', kind: 'steam' });
     }
     for (const q of this.particles) {
       q.life += dt;
@@ -392,34 +465,83 @@ export class Renderer {
     this.particles = this.particles.filter((q) => q.life < q.max);
   }
 
-  private drawPlane(g: Game, dt: number) {
+  /** 지나가는 바람 줄기: 속도감 */
+  private drawWind(dt: number, speed: number) {
+    const ctx = this.ctx;
+    if (Math.random() < speed / 700) {
+      this.winds.push({ x: W + 20, y: 60 + Math.random() * 520, len: 30 + Math.random() * 60, v: speed * (2 + Math.random()) });
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (const s of this.winds) {
+      s.x -= s.v * dt;
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x + s.len, s.y);
+    }
+    ctx.stroke();
+    this.winds = this.winds.filter((s) => s.x + s.len > -10);
+  }
+
+  private drawPlane(g: Game, dt: number, speed: number) {
     const w = g.world;
     const p = w.plane;
     const ctx = this.ctx;
+    // 실제 진행 방향(앞으로 나는 속도 + 위아래 움직임)으로 기수를 들고 숙임
+    if (this.lastP && dt > 0) {
+      const vx = speed + (p.x - this.lastP.x) / dt;
+      const vy = (p.y - this.lastP.y) / dt;
+      const target = Math.max(-0.9, Math.min(0.9, Math.atan2(vy, Math.max(40, vx))));
+      this.pitch += (target - this.pitch) * Math.min(1, dt * 10);
+    }
+    this.lastP = { x: p.x, y: p.y };
+
+    // 비행운: 지나온 자리가 세상과 함께 뒤로 흘러감
+    for (const t of this.trail) { t.x -= speed * dt; t.life += dt; }
+    if (!w.dead) this.trail.push({ x: p.x - 14 * Math.cos(this.pitch), y: p.y - 14 * Math.sin(this.pitch), life: 0 });
+    this.trail = this.trail.filter((t) => t.life < 0.9 && t.x > -10);
+    if (this.trail.length > 1) {
+      for (let i = 1; i < this.trail.length; i++) {
+        const a = this.trail[i - 1], b = this.trail[i];
+        ctx.strokeStyle = `rgba(255,255,255,${0.35 * (1 - b.life / 0.9)})`;
+        ctx.lineWidth = 2.5 * (1 - b.life / 0.9) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+
     // 대시 잔상
-    if (p.dashT >= 0 && p.dashT < 0.15) this.ghosts.push({ x: p.x, y: p.y, a: p.heading, life: 0 });
+    if (p.dashT >= 0 && p.dashT < 0.15) this.ghosts.push({ x: p.x, y: p.y, a: this.pitch, life: 0 });
     for (const gh of this.ghosts) {
       gh.life += dt;
+      gh.x -= speed * dt;
       ctx.globalAlpha = Math.max(0, 0.35 * (1 - gh.life / 0.25));
-      this.planeShape(gh.x, gh.y, gh.a, '#dff1ff', 1);
+      this.planeShape(gh.x, gh.y, gh.a, '#dff1ff', 1, 0);
     }
     ctx.globalAlpha = 1;
     this.ghosts = this.ghosts.filter((gh) => gh.life < 0.25);
 
-    let x = p.x, y = p.y, a = p.heading, sc = 1;
+    let x = p.x, y = p.y, a = this.pitch, sc = 1;
     let color = mix('#ffffff', '#3a5a9a', Math.min(1, w.wet / 100));
     if (w.dead === 'bolt') color = '#1d1d22';
     if (w.dead === 'crash') {
       const t = g.state === 'dying' ? g.stateT : 0.8;
       y += t * t * 500;
-      a += t * 14;
+      x += t * 40;
+      a = this.pitch + t * 9;
       sc = 1 - t * 0.3;
     }
     if (this.wobble > 0) {
       a += Math.sin(this.wobble * 40) * this.wobble * 0.8;
       this.wobble -= dt;
     }
-    if (!w.dead) y += Math.sin(this.t * 3) * 1.2; // 살짝 떠 있음(연출만)
+    // 활공: 공기를 타고 아주 살짝 오르내림 (연출만)
+    if (!w.dead) {
+      y += Math.sin(this.t * 2.3) * 1.5;
+      a += Math.sin(this.t * 2.3 + 1) * 0.04;
+    }
     const blink = w.invuln > 0 && Math.floor(this.t * 20) % 2 === 0;
     ctx.globalAlpha = blink ? 0.45 : 1;
     if (this.stageFlash > 0) {
@@ -429,7 +551,7 @@ export class Renderer {
       ctx.fill();
       this.stageFlash -= dt;
     }
-    this.planeShape(x, y, a, color, sc);
+    this.planeShape(x, y, a, color, sc, Math.sin(this.t * 18) * (p.dashT >= 0 ? 0.25 : 0.08));
     ctx.globalAlpha = 1;
     if (this.dryText > 0) {
       ctx.fillStyle = `rgba(255,240,150,${Math.min(1, this.dryText)})`;
@@ -440,26 +562,42 @@ export class Renderer {
     }
   }
 
-  private planeShape(x: number, y: number, a: number, color: string, sc: number) {
+  /** 옆에서 본 종이비행기 (기수가 오른쪽). flutter = 날개 끝 떨림 */
+  private planeShape(x: number, y: number, a: number, color: string, sc: number, flutter: number) {
     const ctx = this.ctx;
-    const s = 16 * sc; // 표시 크기 32px
+    const s = 19 * sc;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(a);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = 'rgba(20,30,60,0.6)';
-    ctx.lineWidth = 1.2;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(20,30,60,0.55)';
+    ctx.lineWidth = 1;
+    // 먼 쪽 날개 (살짝 어둡게, 위로 보임)
+    ctx.fillStyle = shade(color, 0.78);
     ctx.beginPath();
     ctx.moveTo(s, 0);
-    ctx.lineTo(-s, -s * 0.8);
-    ctx.lineTo(-s * 0.55, 0);
-    ctx.lineTo(-s, s * 0.8);
+    ctx.lineTo(-s * 0.95, -s * (0.62 + flutter));
+    ctx.lineTo(-s * 0.7, -s * 0.08);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    // 몸통 접힌 부분 (아래로 내려온 용골)
+    ctx.fillStyle = shade(color, 0.62);
     ctx.beginPath();
     ctx.moveTo(s, 0);
+    ctx.lineTo(-s * 0.8, s * 0.38);
     ctx.lineTo(-s * 0.55, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 가까운 쪽 날개 (가장 밝게)
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(s, 0);
+    ctx.lineTo(-s, -s * (0.36 + flutter * 0.6));
+    ctx.lineTo(-s * 0.55, 0);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
@@ -557,8 +695,8 @@ export class Renderer {
     ctx.fillText('종이비행기', W / 2, 190);
     ctx.fillText('폭풍', W / 2, 238);
     ctx.shadowBlur = 0;
-    const fy = 330 + Math.sin(this.t * 2) * 10;
-    this.planeShape(W / 2 + Math.sin(this.t * 1.3) * 20, fy, -Math.PI / 2 + Math.sin(this.t * 1.3) * 0.3, '#ffffff', 1.6);
+    const fy = 340 + Math.sin(this.t * 1.6) * 18;
+    this.planeShape(W / 2 + Math.sin(this.t * 0.9) * 24, fy, Math.cos(this.t * 1.6) * 0.3, '#ffffff', 1.8, Math.sin(this.t * 18) * 0.08);
     // 스와이프 손가락 안내
     const k = (this.t % 1.6) / 1.6;
     const hx = W / 2 - 50 + k * 100;
@@ -765,9 +903,19 @@ function hexRgb(h: string): number[] {
   const n = parseInt(h.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
-function mixRgb(a: number[], b: number[], t: number): string {
+function mixRgb(a: number[] | string, b: number[], t: number): string {
+  if (typeof a === 'string') a = a.split(',').map(Number);
   t = Math.max(0, Math.min(1, t));
   return a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',');
+}
+function mixRgb3(a: number[], b: number[], t: number): number[] {
+  t = Math.max(0, Math.min(1, t));
+  return a.map((v, i) => Math.round(v + (b[i] - v) * t));
+}
+function shade(c: string, k: number): string {
+  const m = c.match(/\d+/g);
+  const rgb = c.startsWith('#') ? hexRgb(c) : m ? m.slice(0, 3).map(Number) : [255, 255, 255];
+  return `rgb(${rgb.map((v) => Math.round(v * k)).join(',')})`;
 }
 function mix(a: string, b: string, t: number): string {
   return `rgb(${mixRgb(hexRgb(a), hexRgb(b), t)})`;

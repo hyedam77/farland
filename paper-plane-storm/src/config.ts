@@ -26,8 +26,15 @@ export function defaultConfig() {
       bMax: 200, // 방식 B 최대 거리
       bSwipeCap: 200, // 방식 B에서 이 길이 이상 스와이프는 최대 거리
       bufferTime: 0.15, // 쿨다운 중 스와이프 보관 시간
-      startX: W / 2,
-      startY: 480,
+      startX: 110,
+      startY: 300,
+      homeX: 110, // 대시가 끝나면 천천히 돌아가는 기본 가로 위치
+      homeDrift: 25, // 기본 위치로 돌아가는 속도 px/s
+    },
+    // 횡스크롤: 비행기는 오른쪽으로 날고 세상이 왼쪽으로 흐른다
+    world: {
+      seaTop: 600, // 바다 수면 (이 아래로는 못 내려감)
+      sunDrift: 0.25, // 햇살 구멍은 구름과 함께 세상보다 느리게 흐름
     },
     wet: {
       // 단계: 보송 0~24 / 축축 25~49 / 흠뻑 50~74 / 한계 75~99 / 100 추락
@@ -76,16 +83,16 @@ export function defaultConfig() {
       durMin: 2,
       durMax: 3,
       fade: 0.5,
-      force: 60, // 초당 밀려나는 px
-      rainTilt: 1.6, // 빗방울은 비행기보다 더 기울어 보이게
+      force: 60, // 초당 밀려나는 px (위/아래 기류)
     },
     rain: {
       speedMin: 250,
       speedMax: 400,
       radius: 4,
+      wind: 70, // 빗방울이 맞바람에 밀리는 가로 속도(스크롤에 더해짐)
       lineEvery: 6, // 빗줄기 패턴 간격(초)
       curtainEvery: 10, // 소나기 커튼 간격(초)
-      curtainGapW: 90, // 커튼의 빈틈 폭
+      curtainGapW: 110, // 비의 벽 사이 빈틈 높이
     },
     // 4장 난이도 테이블. 새 요소 등장 시각은 실제 생존 시간 기준.
     intro: {
@@ -100,6 +107,7 @@ export function defaultConfig() {
     },
     // 강도 시계 기준 키프레임 (변수마다 독립)
     curve: {
+      scroll: [[0, 110], [180, 150]] as Keyframes, // 세상이 흐르는 속도 px/s
       rainRate: [[0, 2], [30, 4], [60, 5], [120, 7], [180, 9]] as Keyframes,
       rainRateExtra: 1 / 30, // 180초 이후 30초마다 +1
       rainRateMax: 16,

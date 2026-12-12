@@ -1,5 +1,5 @@
 // 비행기 물리. 게임과 번개 안전 검사가 같은 코드를 쓴다 (기획서 9-3).
-import { Config, W, H, wetStage } from './config';
+import { Config, W, wetStage } from './config';
 
 export interface PlaneState {
   x: number;
@@ -27,7 +27,7 @@ export function newPlane(cfg: Config): PlaneState {
     dashT: -1,
     cooldown: 0,
     sunBlend: 0,
-    heading: -Math.PI / 2,
+    heading: 0,
   };
 }
 
@@ -59,7 +59,7 @@ export function startDash(cfg: Config, p: PlaneState, wet: number, s: Swipe) {
 
 export interface StepEnv {
   wet: number;
-  gustVx: number; // 이번 스텝 돌풍 가로 속도
+  gustVy: number; // 이번 스텝 기류(위/아래) 속도
   inSun: boolean;
 }
 
@@ -91,7 +91,12 @@ export function stepPlane(cfg: Config, p: PlaneState, dt: number, env: StepEnv):
   p.sunBlend = target > p.sunBlend ? Math.min(1, p.sunBlend + rate) : Math.max(0, p.sunBlend - rate);
   const stage = Math.min(3, wetStage(cfg, env.wet));
   dy += cfg.wet.sag[stage] * (1 - p.sunBlend) * dt;
-  dx += env.gustVx * dt;
+  dy += env.gustVy * dt;
+  // 대시가 끝나면 기본 가로 위치로 천천히 돌아감 (계속 앞으로 나는 느낌)
+  if (p.dashT < 0) {
+    const diff = cfg.plane.homeX - p.x;
+    dx += Math.sign(diff) * Math.min(Math.abs(diff), cfg.plane.homeDrift * dt);
+  }
   p.x += dx;
   p.y += dy;
   p.cooldown = Math.max(0, p.cooldown - dt);
@@ -100,7 +105,8 @@ export function stepPlane(cfg: Config, p: PlaneState, dt: number, env: StepEnv):
   if (p.x < r) { p.x = r; p.vx = 0; }
   if (p.x > W - r) { p.x = W - r; p.vx = 0; }
   if (p.y < r) { p.y = r; p.vy = 0; }
-  if (p.y > H - r) { p.y = H - r; p.vy = 0; }
+  const floor = cfg.world.seaTop - r;
+  if (p.y > floor) { p.y = floor; p.vy = 0; }
   return { px, py };
 }
 
