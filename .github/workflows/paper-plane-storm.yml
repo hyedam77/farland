@@ -1,0 +1,23 @@
+name: Paper Plane Storm CI
+on:
+  pull_request:
+    paths: ['paper-plane-storm/**', '.github/workflows/paper-plane-storm.yml']
+  push:
+    branches: [main]
+    paths: ['paper-plane-storm/**']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: paper-plane-storm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: paper-plane-storm/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
