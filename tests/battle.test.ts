@@ -94,7 +94,8 @@ describe('적 성향', () => {
 describe('프로토타입 맵', () => {
   it('맵 데이터가 올바르고, 승패 판정이 동작한다', () => {
     const b = new Battle(mapDef as unknown as MapDef);
-    expect(b.grid.width).toBe(12);
+    expect(b.grid.width).toBe(9);
+    expect(b.grid.height).toBe(12);
     expect(b.outcome()).toBe('ongoing');
     for (const u of b.alive('enemy')) u.hp = 0;
     expect(b.outcome()).toBe('victory');
