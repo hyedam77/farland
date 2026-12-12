@@ -1,7 +1,6 @@
 // 게임 상태 전이 (기획서 9-1): 타이틀 → 플레이 → 일시정지/카운트다운 → 사망 연출 → 게임 오버.
 import { Config, STEP } from './config';
 import { World, FxEvent } from './world';
-import { Swipe } from './plane';
 import { randomSeed } from './rng';
 import { load, save, Saved } from './storage';
 import { sfx } from './audio';
@@ -57,18 +56,19 @@ export class Game {
     this.stateT = 0;
   }
 
-  onSwipe(s: Swipe) {
-    if (this.state === 'title') {
-      this.newRun();
-      this.world.swipe(s);
-    } else if (this.state === 'play') {
-      this.world.swipe(s);
-    }
+  /** 화면을 누르면 시작 (타이틀) */
+  onPress() {
+    if (this.state === 'title') this.newRun();
+  }
+
+  /** 조종: -1(기수 숙이기) ~ 1(기수 들기), 손을 떼면 0 */
+  onControl(v: number) {
+    if (this.state === 'play') this.world.control(v);
   }
 
   pause() {
     if (this.state === 'play' || this.state === 'countdown') {
-      this.world.buffer = null;
+      this.world.control(0);
       this.setState('paused');
     }
   }
@@ -138,9 +138,8 @@ export class Game {
     this.saved.runs.unshift({
       time: Math.round(w.time * 10) / 10,
       cause: w.dead ?? 'quit',
-      dashes: w.stats.dashes,
+      touches: w.stats.touches,
       sun: Math.round(w.stats.sunRecovered),
-      dashMode: this.cfg.plane.dashMode,
       sunMode: this.cfg.sun.endMode,
       seed: w.seed,
     });

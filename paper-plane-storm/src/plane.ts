@@ -1,33 +1,29 @@
-// 비행기 물리. 게임과 번개 안전 검사가 같은 코드를 쓴다 (기획서 9-3).
-import { Config, W, wetStage, flightParams } from './config';
+// 종이비행기 물리: 엔진이 없는 글라이더. 게임과 번개 안전 검사가 같은 코드를 쓴다.
+// 플레이어는 기수만 들고 숙일 수 있다.
+//  - 숙이면 내려가면서 빨라짐 (화면 앞쪽으로 나감)
+//  - 들면 올라가지만 느려짐 (화면 뒤로 밀림), 너무 느려지면 실속해서 기수가 떨어짐
+//  - 늘 조금씩 가라앉고, 젖을수록 더 가라앉음. 상승기류·햇살이 받쳐 줌
+import { Config, W, wetStage } from './config';
 
 export interface PlaneState {
   x: number;
   y: number;
-  vx: number; // 대시 속도(감속 중)
-  vy: number;
-  dashT: number; // 대시 시작 후 경과 (대시 아니면 -1)
-  cooldown: number; // 다음 대시까지 남은 시간
-  sunBlend: number; // 0=바깥(처짐 그대로), 1=구멍 안(처짐 0)
-  heading: number; // 머리 방향(라디안)
+  v: number; // 공기에 대한 속도
+  pitch: number; // 기수 각도 (라디안, + = 들기)
+  target: number; // 조종 입력 -1(숙이기) ~ 1(들기)
+  sunBlend: number; // 0=바깥, 1=햇살 구멍 안
+  stalled: boolean;
 }
 
-export interface Swipe {
-  dx: number;
-  dy: number;
-  len: number;
-}
-
-export function newPlane(cfg: Config): PlaneState {
+export function newPlane(cfg: Config, scroll: number): PlaneState {
   return {
     x: cfg.plane.startX,
     y: cfg.plane.startY,
-    vx: 0,
-    vy: 0,
-    dashT: -1,
-    cooldown: 0,
+    v: scroll,
+    pitch: 0,
+    target: 0,
     sunBlend: 0,
-    heading: 0,
+    stalled: false,
   };
 }
 
@@ -35,79 +31,48 @@ export function clonePlane(p: PlaneState): PlaneState {
   return { ...p };
 }
 
-/** 스와이프 하나로 낼 대시 거리 */
-export function dashDistance(cfg: Config, wet: number, swipeLen: number): number {
-  const stage = Math.min(3, wetStage(cfg, wet));
-  const mul = cfg.wet.distMul[stage] * flightParams(cfg).push;
-  if (cfg.plane.dashMode === 'A') return cfg.plane.dashDist * mul;
-  const p = cfg.plane;
-  const f = Math.max(0, Math.min(1, (swipeLen - p.minSwipe) / Math.max(1, p.bSwipeCap - p.minSwipe)));
-  return (p.bMin + (p.bMax - p.bMin) * f) * mul;
-}
-
-export function startDash(cfg: Config, p: PlaneState, wet: number, s: Swipe) {
-  const stage = Math.min(3, wetStage(cfg, wet));
-  const dist = dashDistance(cfg, wet, s.len);
-  const v0 = dist * cfg.plane.decay;
-  const n = Math.hypot(s.dx, s.dy) || 1;
-  p.vx = (s.dx / n) * v0;
-  p.vy = (s.dy / n) * v0;
-  p.dashT = 0;
-  p.cooldown = cfg.wet.cooldown[stage];
-  p.heading = Math.atan2(s.dy, s.dx);
-}
-
 export interface StepEnv {
   wet: number;
-  gustVy: number; // 이번 스텝 공기 흐름(돌풍·상승/하강기류) 세로 속도
+  airVy: number; // 이번 스텝 공기 흐름(돌풍·상승/하강기류) 세로 속도
   inSun: boolean;
+  scroll: number; // 세상이 흐르는 속도 = 평소 활공 속도
 }
 
 /** 한 스텝 이동. 반환: 이동 전 위치(선분 판정용) */
 export function stepPlane(cfg: Config, p: PlaneState, dt: number, env: StepEnv): { px: number; py: number } {
   const px = p.x;
   const py = p.y;
-  const k = cfg.plane.decay;
-  let dx = 0;
-  let dy = 0;
-  if (p.dashT >= 0) {
-    // 정확한 지수 감속 적분
-    const f = (1 - Math.exp(-k * dt)) / k;
-    dx += p.vx * f;
-    dy += p.vy * f;
-    const d = Math.exp(-k * dt);
-    p.vx *= d;
-    p.vy *= d;
-    p.dashT += dt;
-    if (Math.hypot(p.vx, p.vy) < 8) {
-      p.vx = 0;
-      p.vy = 0;
-      p.dashT = -1;
-    }
-  }
+  const f = cfg.flight;
+  const stage = Math.min(3, wetStage(cfg, env.wet));
+  const resp = cfg.wet.control[stage]; // 젖을수록 둔해짐
+
+  // 기수 조종 (실속이면 기수가 저절로 떨어짐)
+  p.stalled = p.v < f.stallSpeed;
+  let tgt = p.target * f.maxPitch * (p.target > 0 ? resp : 1);
+  if (p.stalled) tgt = Math.min(tgt, -f.maxPitch * 0.6);
+  const maxTurn = f.pitchRate * resp * dt;
+  p.pitch += Math.max(-maxTurn, Math.min(maxTurn, tgt - p.pitch));
+
+  // 속도: 숙이면 빨라지고 들면 느려짐, 공기 저항으로 평소 속도에 가까워짐
+  p.v += (-f.gravity * Math.sin(p.pitch) - f.drag * (p.v - env.scroll)) * dt;
+  p.v = Math.max(20, Math.min(f.maxSpeed, p.v));
+
   // 햇살 구멍 처짐 전환
   const target = env.inSun ? 1 : 0;
   const rate = dt / Math.max(0.001, cfg.sun.sagBlend);
   p.sunBlend = target > p.sunBlend ? Math.min(1, p.sunBlend + rate) : Math.max(0, p.sunBlend - rate);
-  const stage = Math.min(3, wetStage(cfg, env.wet));
-  // 엔진이 없으니 늘 천천히 가라앉음 (+ 젖을수록 더). 햇살 안에서는 따뜻한 공기가 받쳐 줌
-  dy += (flightParams(cfg).gravity + cfg.wet.sag[stage]) * (1 - p.sunBlend) * dt;
-  dy += env.gustVy * dt;
-  // 대시가 끝나면 기본 가로 위치로 천천히 돌아감 (계속 앞으로 나는 느낌)
-  if (p.dashT < 0) {
-    const diff = cfg.plane.homeX - p.x;
-    dx += Math.sign(diff) * Math.min(Math.abs(diff), cfg.plane.homeDrift * dt);
-  }
-  p.x += dx;
-  p.y += dy;
-  p.cooldown = Math.max(0, p.cooldown - dt);
-  // 벽: 그 방향 속도만 0, 미끄러짐
+
+  const sink = (f.sink + cfg.wet.sag[stage]) * (1 - p.sunBlend);
+  p.x += (p.v * Math.cos(p.pitch) - env.scroll) * dt;
+  p.y += (-p.v * Math.sin(p.pitch) + sink + env.airVy) * dt;
+
+  // 벽: 앞뒤 화면 끝, 위쪽 먹구름, 아래쪽 바다
   const r = cfg.plane.radius;
-  if (p.x < r) { p.x = r; p.vx = 0; }
-  if (p.x > W - r) { p.x = W - r; p.vx = 0; }
-  if (p.y < r) { p.y = r; p.vy = 0; }
+  if (p.x < r) { p.x = r; p.v = Math.max(p.v, env.scroll); }
+  if (p.x > W - r) { p.x = W - r; p.v = Math.min(p.v, env.scroll); }
+  if (p.y < r) p.y = r;
   const floor = cfg.world.seaTop - r;
-  if (p.y > floor) { p.y = floor; p.vy = 0; }
+  if (p.y > floor) p.y = floor;
   return { px, py };
 }
 

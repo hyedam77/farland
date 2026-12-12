@@ -10,9 +10,8 @@ export interface Saved {
 export interface RunLog {
   time: number;
   cause: 'bolt' | 'crash' | 'quit';
-  dashes: number;
+  touches: number;
   sun: number; // 햇살로 회복한 젖음 합계 %
-  dashMode: string;
   sunMode: string;
   seed: number;
 }

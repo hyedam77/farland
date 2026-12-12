@@ -1,44 +1,61 @@
 import { describe, it, expect } from 'vitest';
 import { defaultConfig, STEP } from '../src/config';
 import { World } from '../src/world';
-import { newPlane, startDash, stepPlane } from '../src/plane';
 
 function run(w: World, sec: number) {
   for (let i = 0; i < Math.round(sec / STEP); i++) w.step();
 }
 
-describe('대시', () => {
-  it('바람만 모드, 중력 0이면 보송 상태 한 번 밀면 약 140px 이동한다', () => {
-    const cfg = defaultConfig();
-    cfg.flight.mode = 'wind';
-    cfg.flight.gravWind = 0;
-    const p = newPlane(cfg);
-    startDash(cfg, p, 0, { dx: 0, dy: -1, len: 100 });
-    const y0 = p.y;
-    for (let i = 0; i < 120; i++) stepPlane(cfg, p, STEP, { wet: 0, gustVy: 0, inSun: false });
-    expect(y0 - p.y).toBeGreaterThan(130);
-    expect(y0 - p.y).toBeLessThanOrEqual(141);
-  });
-
-  it('쿨다운 중 스와이프는 버퍼에 남았다가 실행된다 (마지막 입력 우선)', () => {
+describe('글라이더 조종', () => {
+  function calm() {
     const cfg = defaultConfig();
     cfg.curve.rainScale = 0;
     const w = new World(cfg, 1);
-    w.swipe({ dx: 1, dy: 0, len: 50 });
-    w.step();
-    w.swipe({ dx: 0, dy: 1, len: 50 });
-    w.swipe({ dx: 0, dy: -1, len: 50 });
-    run(w, 0.2);
-    expect(w.stats.dashes).toBe(2);
-    expect(w.plane.vy).toBeLessThan(0);
+    w.nextThermal = Infinity;
+    w.nextSun = Infinity;
+    return w;
+  }
+
+  it('기수를 숙이면 빨라지며 내려가고 앞으로 나간다', () => {
+    const w = calm();
+    const { x, y } = w.plane;
+    w.control(-1);
+    run(w, 1);
+    expect(w.plane.v).toBeGreaterThan(w.scroll + 40);
+    expect(w.plane.y).toBeGreaterThan(y + 60);
+    expect(w.plane.x).toBeGreaterThan(x - 5);
   });
 
-  it('벽에 부딪혀도 죽지 않고 멈춘다', () => {
-    const cfg = defaultConfig();
-    cfg.curve.rainScale = 0;
-    const w = new World(cfg, 1);
-    for (let i = 0; i < 5; i++) { w.swipe({ dx: 0, dy: -1, len: 50 }); run(w, 0.3); }
-    expect(w.plane.y).toBeLessThan(cfg.plane.radius + 10);
+  it('기수를 들면 잠깐 올라가지만 느려지고, 계속 들면 실속한다', () => {
+    const w = calm();
+    const y0 = w.plane.y;
+    w.control(1);
+    run(w, 0.5);
+    expect(w.plane.y).toBeLessThan(y0 - 10);
+    expect(w.plane.v).toBeLessThan(w.scroll);
+    run(w, 1.5);
+    let stalled = false;
+    for (let i = 0; i < 240; i++) { w.step(); if (w.plane.stalled) stalled = true; }
+    expect(stalled).toBe(true);
+  });
+
+  it('숙여서 속도를 모은 뒤 들면 처음보다 높이 올라간다 (속도를 높이로 바꿈)', () => {
+    const w = calm();
+    w.plane.y = 300;
+    w.control(-1);
+    run(w, 0.8);
+    const yLow = w.plane.y;
+    w.control(1);
+    let best = yLow;
+    for (let i = 0; i < 240; i++) { w.step(); best = Math.min(best, w.plane.y); }
+    expect(yLow - best).toBeGreaterThan(30);
+  });
+
+  it('위쪽 먹구름·바다에 부딪혀도 죽지 않는다', () => {
+    const w = calm();
+    w.control(-1);
+    run(w, 4);
+    expect(w.plane.y).toBe(w.cfg.world.seaTop - w.cfg.plane.radius);
     expect(w.dead).toBeNull();
   });
 });
@@ -75,7 +92,7 @@ describe('젖음', () => {
     const y0 = w.plane.y;
     run(w, 1);
     expect(w.wet).toBeLessThan(80 - 20);
-    expect(w.plane.y - y0).toBeLessThan(10);
+    expect(w.plane.y - y0).toBeLessThan(15);
   });
 
   it('햇살 축소 후 처리 A는 최소 반지름에서 멈춘다', () => {
@@ -89,6 +106,18 @@ describe('젖음', () => {
 });
 
 describe('나는 방식', () => {
+  it('얕은 번개는 그 아래로 날면 안전하다', () => {
+    const cfg = defaultConfig();
+    cfg.curve.rainScale = 0;
+    const w = new World(cfg, 1);
+    w.nextSun = Infinity;
+    w.nextThermal = Infinity;
+    w.plane.y = 450;
+    w.bolts.push({ x: w.plane.x + w.scroll * 0.3, age: 0, strikeAt: 0.3, bottom: 300, kind: 'bolt1', struck: false, fallback: false });
+    run(w, 0.6);
+    expect(w.dead).toBeNull();
+  });
+
   it('아무것도 안 하면 천천히 가라앉는다', () => {
     const cfg = defaultConfig();
     cfg.curve.rainScale = 0;
@@ -140,7 +169,7 @@ describe('번개', () => {
     const w = new World(cfg, 1);
     w.nextSun = Infinity;
     // 번개 자리는 세상과 함께 흘러오므로, 0.5초 뒤 비행기 위치에 오도록 앞쪽에 둔다
-    w.bolts.push({ x: w.plane.x + w.scroll * 0.5, age: 0, strikeAt: 0.5, kind: 'bolt1', struck: false, fallback: false });
+    w.bolts.push({ x: w.plane.x + w.scroll * 0.5, age: 0, strikeAt: 0.5, bottom: 600, kind: 'bolt1', struck: false, fallback: false });
     run(w, 0.3);
     expect(w.dead).toBeNull();
     run(w, 0.3);

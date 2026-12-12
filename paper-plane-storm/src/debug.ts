@@ -3,7 +3,7 @@
 import { Config, defaultConfig } from './config';
 import { Game } from './game';
 
-const STORE = 'paper-plane-storm.tuning.v2';
+const STORE = 'paper-plane-storm.tuning.v3';
 
 type Field =
   | { label: string; path: string; min: number; max: number; step: number }
@@ -16,9 +16,7 @@ const SECTIONS: Section[] = [
   {
     title: '미결정 사항 (해보고 고르기)',
     fields: [
-      { label: '나는 방식', path: 'flight.mode', options: [['hybrid', '섞기: 바람 + 상승기류'], ['wind', '바람만 (내가 부는 바람이 주력)'], ['thermal', '상승기류 위주 (바람은 약하게)']] },
       { label: '햇살 구멍 축소 후', path: 'sun.endMode', options: [['A', 'A: 최소 반지름에서 멈춤'], ['B', 'B: 더 오래 열림'], ['C', 'C: 회복 속도↑']] },
-      { label: '바람 세기', path: 'plane.dashMode', options: [['A', 'A: 항상 같음'], ['B', 'B: 길게 밀수록 셈']] },
       { label: '햇살 안 빗방울', path: 'sun.rainInside', options: [['evaporate', '증발 (안전)'], ['collide', '그대로 맞음']] },
     ],
   },
@@ -31,19 +29,20 @@ const SECTIONS: Section[] = [
       { label: '시드 고정 (0=무작위)', path: 'debug.seed', min: 0, max: 99999, step: 1 },
       { label: '무적 (테스트용)', path: 'debug.invincible', check: true },
       { label: '판정 범위 보기', path: 'debug.showHitboxes', check: true },
-      { label: '번개 회피 경로 보기', path: 'debug.showSafePath', check: true },
+      { label: '번개 피하는 길 보기', path: 'debug.showSafePath', check: true },
     ],
   },
   {
-    title: '바람과 공기 흐름',
-    note: '바람 세기는 한 번 밀 때 거리 배율, 중력은 가만히 있을 때 가라앉는 속도예요.',
+    title: '활공과 공기 흐름',
+    note: '기수를 숙이면 빨라지며 내려가고, 들면 느려지며 올라가요. 너무 느려지면 실속해요.',
     fields: [
-      { label: '섞기: 바람 세기', path: 'flight.pushHybrid', min: 0.2, max: 1.5, step: 0.05 },
-      { label: '섞기: 중력 px/s', path: 'flight.gravHybrid', min: 0, max: 80, step: 1 },
-      { label: '바람만: 바람 세기', path: 'flight.pushWind', min: 0.2, max: 1.5, step: 0.05 },
-      { label: '바람만: 중력 px/s', path: 'flight.gravWind', min: 0, max: 80, step: 1 },
-      { label: '상승기류 위주: 바람 세기', path: 'flight.pushThermal', min: 0.2, max: 1.5, step: 0.05 },
-      { label: '상승기류 위주: 중력 px/s', path: 'flight.gravThermal', min: 0, max: 80, step: 1 },
+      { label: '가만히 있을 때 가라앉는 속도', path: 'flight.sink', min: 0, max: 80, step: 1 },
+      { label: '기수 최대 각도(라디안)', path: 'flight.maxPitch', min: 0.2, max: 1.2, step: 0.05 },
+      { label: '기수 도는 속도', path: 'flight.pitchRate', min: 0.5, max: 6, step: 0.1 },
+      { label: '속도·높이 맞바꾸는 세기', path: 'flight.gravity', min: 50, max: 500, step: 10 },
+      { label: '공기 저항', path: 'flight.drag', min: 0.2, max: 3, step: 0.1 },
+      { label: '실속 속도', path: 'flight.stallSpeed', min: 0, max: 100, step: 5 },
+      { label: '누르고 끄는 거리(최대 기수)', path: 'plane.stickRange', min: 20, max: 200, step: 5 },
       { label: '공기 기둥 간격(초)', path: 'flight.thermalEvery', min: 1.5, max: 12, step: 0.5 },
       { label: '상승기류 세기 px/s', path: 'flight.thermalLift', min: 20, max: 200, step: 5 },
       { label: '하강기류 세기 px/s', path: 'flight.thermalSink', min: 0, max: 150, step: 5 },
@@ -53,13 +52,6 @@ const SECTIONS: Section[] = [
   {
     title: '비행기',
     fields: [
-      { label: '바람에 밀리는 거리 (A)', path: 'plane.dashDist', min: 60, max: 260, step: 5 },
-      { label: '감속 계수', path: 'plane.decay', min: 4, max: 24, step: 1 },
-      { label: 'B 최소 거리', path: 'plane.bMin', min: 30, max: 200, step: 5 },
-      { label: 'B 최대 거리', path: 'plane.bMax', min: 80, max: 320, step: 5 },
-      { label: 'B 최대 스와이프', path: 'plane.bSwipeCap', min: 60, max: 400, step: 10 },
-      { label: '최소 스와이프', path: 'plane.minSwipe', min: 5, max: 60, step: 1 },
-      { label: '입력 버퍼(초)', path: 'plane.bufferTime', min: 0, max: 0.5, step: 0.01 },
       { label: '판정 반지름', path: 'plane.radius', min: 4, max: 18, step: 1 },
     ],
   },
@@ -68,13 +60,9 @@ const SECTIONS: Section[] = [
     fields: [
       { label: '빗방울 1회 젖음 %', path: 'wet.perHit', min: 1, max: 25, step: 1 },
       { label: '피격 후 무적(초)', path: 'wet.invuln', min: 0, max: 1.5, step: 0.05 },
-      { label: '쿨다운 보송', path: 'wet.cooldown.0', min: 0.05, max: 0.6, step: 0.01 },
-      { label: '쿨다운 축축', path: 'wet.cooldown.1', min: 0.05, max: 0.6, step: 0.01 },
-      { label: '쿨다운 흠뻑', path: 'wet.cooldown.2', min: 0.05, max: 0.6, step: 0.01 },
-      { label: '쿨다운 한계', path: 'wet.cooldown.3', min: 0.05, max: 0.6, step: 0.01 },
-      { label: '거리 배율 축축', path: 'wet.distMul.1', min: 0.3, max: 1, step: 0.05 },
-      { label: '거리 배율 흠뻑', path: 'wet.distMul.2', min: 0.3, max: 1, step: 0.05 },
-      { label: '거리 배율 한계', path: 'wet.distMul.3', min: 0.3, max: 1, step: 0.05 },
+      { label: '조종 반응 축축', path: 'wet.control.1', min: 0.3, max: 1, step: 0.05 },
+      { label: '조종 반응 흠뻑', path: 'wet.control.2', min: 0.3, max: 1, step: 0.05 },
+      { label: '조종 반응 한계', path: 'wet.control.3', min: 0.3, max: 1, step: 0.05 },
       { label: '처짐 축축 px/s', path: 'wet.sag.1', min: 0, max: 80, step: 1 },
       { label: '처짐 흠뻑 px/s', path: 'wet.sag.2', min: 0, max: 80, step: 1 },
       { label: '처짐 한계 px/s', path: 'wet.sag.3', min: 0, max: 80, step: 1 },
@@ -88,6 +76,8 @@ const SECTIONS: Section[] = [
       { label: '반응 시간 가정', path: 'bolt.reaction', min: 0.1, max: 0.6, step: 0.01 },
       { label: '입력 지연 가정', path: 'bolt.inputLag', min: 0, max: 0.2, step: 0.01 },
       { label: '안전 여유 px', path: 'bolt.margin', min: 0, max: 30, step: 1 },
+      { label: '번개 최소 깊이(y)', path: 'bolt.depthMin', min: 100, max: 600, step: 10 },
+      { label: '바다까지 치는 번개 비율', path: 'bolt.depthFullChance', min: 0, max: 1, step: 0.05 },
       { label: '연쇄 시간차', path: 'bolt.chainGap', min: 0.2, max: 1, step: 0.05 },
     ],
   },
@@ -228,8 +218,8 @@ export class DebugPanel {
     const runs = this.game.saved.runs.slice(0, 12);
     html += `<h3>최근 판 기록</h3>`;
     html += runs.length
-      ? `<table><tr><th>시간</th><th>원인</th><th>대시</th><th>햇살</th><th>방식</th><th>시드</th></tr>${runs
-          .map((r) => `<tr><td>${r.time}</td><td>${r.cause === 'bolt' ? '번개' : r.cause === 'crash' ? '추락' : '-'}</td><td>${r.dashes}</td><td>${r.sun}%</td><td>대시${r.dashMode}/햇살${r.sunMode}</td><td>${r.seed}</td></tr>`)
+      ? `<table><tr><th>시간</th><th>원인</th><th>조종</th><th>햇살</th><th>방식</th><th>시드</th></tr>${runs
+          .map((r) => `<tr><td>${r.time}</td><td>${r.cause === 'bolt' ? '번개' : r.cause === 'crash' ? '추락' : '-'}</td><td>${r.touches ?? '-'}</td><td>${r.sun}%</td><td>햇살${r.sunMode}</td><td>${r.seed}</td></tr>`)
           .join('')}</table>`
       : `<p class="note">아직 없어요.</p>`;
     this.body.innerHTML = html;

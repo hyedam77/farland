@@ -1,7 +1,7 @@
 // 한 판의 게임 세계: 비행기, 위험 요소, 난이도 감독, 충돌 판정 (기획서 9장).
 // 화면과 분리된 순수 로직이라 테스트와 안전 검사에서 그대로 돌릴 수 있다.
-import { Config, W, STEP, sample, wetStage, flightParams } from './config';
-import { PlaneState, Swipe, newPlane, startDash, stepPlane, segDist, segXDist, clonePlane } from './plane';
+import { Config, W, STEP, sample, wetStage } from './config';
+import { PlaneState, newPlane, stepPlane, segDist, segXDist, clonePlane } from './plane';
 import { Rng } from './rng';
 
 export type IntroKey = 'bolt1' | 'lines' | 'gust' | 'bolt2' | 'curtain' | 'chain';
@@ -22,6 +22,7 @@ export interface Bolt {
   x: number;
   age: number;
   strikeAt: number; // 이 나이에 낙뢰 시작
+  bottom: number; // 구름에서 내려오는 깊이(y). 이보다 낮게 날면 안전
   kind: BoltKind;
   struck: boolean;
   fallback: boolean;
@@ -52,7 +53,6 @@ export interface Sun {
 }
 
 export type FxEvent =
-  | { type: 'dash'; x: number; y: number; angle: number }
   | { type: 'hit'; x: number; y: number }
   | { type: 'stage'; up: boolean; stage: number }
   | { type: 'telegraph' }
@@ -102,9 +102,8 @@ export class World {
   rainAcc = 0;
   rimAcc = 0;
   wasInSun = false;
-  buffer: { s: Swipe; age: number } | null = null;
 
-  stats = { dashes: 0, sunRecovered: 0, sunVisits: 0 };
+  stats = { touches: 0, sunRecovered: 0, sunVisits: 0 };
   safety: SafetyStats = { checks: 0, fails: 0, fallbacks: 0, skips: 0, lastMs: 0 };
   safePath: { x: number; y: number }[] = [];
 
@@ -112,7 +111,7 @@ export class World {
     this.cfg = cfg;
     this.seed = seed;
     this.rng = new Rng(seed);
-    this.plane = newPlane(cfg);
+    this.plane = newPlane(cfg, sample(cfg.curve.scroll, 0));
     this.nextSun = cfg.sun.firstAt;
     this.wet = Math.min(99, Math.max(0, cfg.debug.startWet));
     if (cfg.debug.startTime > 0) this.skipTo(cfg.debug.startTime);
@@ -144,19 +143,11 @@ export class World {
     return wetStage(this.cfg, this.wet);
   }
 
-  swipe(s: Swipe) {
+  /** 조종 입력: -1(기수 숙이기) ~ 1(기수 들기) */
+  control(v: number) {
     if (this.dead) return;
-    if (this.plane.cooldown > 0) {
-      this.buffer = { s, age: 0 }; // 마지막 입력 우선
-    } else {
-      this.dash(s);
-    }
-  }
-
-  private dash(s: Swipe) {
-    startDash(this.cfg, this.plane, this.wet, s);
-    this.stats.dashes++;
-    this.events.push({ type: 'dash', x: this.plane.x, y: this.plane.y, angle: this.plane.heading });
+    if (v !== 0 && this.plane.target === 0) this.stats.touches++;
+    this.plane.target = Math.max(-1, Math.min(1, v));
   }
 
   // ---------- 시간에 따른 값 ----------
@@ -234,23 +225,11 @@ export class World {
     const cfg = this.cfg;
     this.time += dt;
 
-    // 1. 입력 버퍼
-    if (this.buffer) {
-      if (this.plane.cooldown <= 0) {
-        const s = this.buffer.s;
-        this.buffer = null;
-        this.dash(s);
-      } else {
-        this.buffer.age += dt;
-        if (this.buffer.age > cfg.plane.bufferTime + 1e-6) this.buffer = null;
-      }
-    }
-
     // 2~3. 비행기 이동 + 벽
     const inSunNow = this.inSun(this.plane.x, this.plane.y);
     const gv = this.gustVy();
     const air = gv + this.thermalVy(this.plane.x, this.plane.y);
-    const { px, py } = stepPlane(cfg, this.plane, dt, { wet: this.wet, gustVy: air, inSun: inSunNow });
+    const { px, py } = stepPlane(cfg, this.plane, dt, { wet: this.wet, airVy: air, inSun: inSunNow, scroll: this.scroll });
     if (this.invuln > 0) this.invuln -= dt;
 
     // 4. 위험 요소 갱신
@@ -263,7 +242,7 @@ export class World {
     let boltHit = false;
     for (const b of this.bolts) {
       if (this.boltPhase(b) !== 'strike') continue;
-      if (segXDist(px, p.x, b.x) < cfg.bolt.width / 2 + r) boltHit = true;
+      if (segXDist(px, p.x, b.x) < cfg.bolt.width / 2 + r && Math.min(py, p.y) < b.bottom + r) boltHit = true;
     }
     const sunOpen = this.sunOpen(this.sun);
     for (let i = this.drops.length - 1; i >= 0; i--) {
@@ -463,7 +442,7 @@ export class World {
     }
 
     // 공기 기둥 (상승기류 / 하강기류)
-    if (flightParams(cfg).thermals && t >= this.nextThermal) {
+    if (t >= this.nextThermal) {
       const down = t >= cfg.flight.downAfter && this.rng.next() < 0.3;
       this.thermals.push({
         x: W + 60,
@@ -575,8 +554,7 @@ export class World {
     const cfg = this.cfg;
     const p = this.plane;
     const stage = Math.min(3, this.stage);
-    const d = cfg.plane.dashDist * cfg.wet.distMul[stage];
-    const reach = Math.max(80, (2 / Math.max(0.15, cfg.wet.cooldown[stage] + 0.35)) * d + 40);
+    const reach = 140 + 160 * cfg.wet.control[stage];
     const sea = cfg.world.seaTop;
     let best = { x: W / 2, y: sea / 2, w: -1 };
     for (let i = 0; i < 24; i++) {
@@ -612,9 +590,9 @@ export class World {
       // xs는 "낙뢰 순간의 화면 위치". 세상이 흐르므로 지금은 그만큼 앞(오른쪽)에 표시한다.
       const bolts = xs.map((x, j) => {
         const strikeAt = tele + (kind === 'chain' ? j * cfg.bolt.chainGap : 0);
-        return { x: Math.min(W - 20, x + this.scroll * strikeAt), age: 0, strikeAt, kind, struck: false, fallback: false };
+        return { x: Math.min(W - 20, x + this.scroll * strikeAt), age: 0, strikeAt, bottom: this.boltDepth(grace), kind, struck: false, fallback: false };
       });
-      const path = this.findEscape(bolts, kind === 'chain' ? 3 : 2, t0);
+      const path = this.findEscape(bolts, kind === 'chain' ? 4 : 3, t0);
       if (path) {
         this.commitBolts(bolts, path, t0);
         return;
@@ -627,8 +605,8 @@ export class World {
     const opts = [W - 20, Math.min(W - 20, hw + this.scroll * st)];
     const far = (x: number) => Math.abs(x - this.scroll * st - this.plane.x);
     const fx = far(opts[0]) > far(opts[1]) ? opts[0] : opts[1];
-    const fb: Bolt[] = [{ x: fx, age: 0, strikeAt: st, kind, struck: false, fallback: true }];
-    const path = this.findEscape(fb, 2, performance.now());
+    const fb: Bolt[] = [{ x: fx, age: 0, strikeAt: st, bottom: cfg.bolt.depthMin, kind, struck: false, fallback: true }];
+    const path = this.findEscape(fb, 3, performance.now());
     if (path) {
       this.safety.fallbacks++;
       this.commitBolts(fb, path, t0);
@@ -636,6 +614,14 @@ export class World {
       this.safety.skips++;
       this.safety.lastMs = performance.now() - t0;
     }
+  }
+
+  /** 번개가 구름에서 내려오는 깊이. 얕으면 아래로 내려가서 피할 수 있다 */
+  private boltDepth(grace: boolean): number {
+    const c = this.cfg.bolt;
+    const sea = this.cfg.world.seaTop;
+    if (!grace && this.rng.next() < c.depthFullChance) return sea;
+    return this.rng.range(c.depthMin, sea - 80);
   }
 
   private commitBolts(bolts: Bolt[], path: { x: number; y: number }[], t0: number) {
@@ -685,51 +671,40 @@ export class World {
   /**
    * "반응 시간 뒤 정상 입력으로 피할 수 있는 경로가 하나 이상 있는가"를
    * 게임과 같은 물리로 미래를 돌려 확인한다. 가장 젖은 경우를 가정.
+   * 입력은 반응 시간 뒤부터 0.5초마다 기수 각도(숙이기~들기 5단계)를 고르는 조합.
    */
-  findEscape(bolts: Bolt[], maxDashes: number, t0: number): { x: number; y: number }[] | null {
+  findEscape(bolts: Bolt[], phases: number, t0: number): { x: number; y: number }[] | null {
     const cfg = this.cfg;
     const end = Math.max(...bolts.map((b) => b.strikeAt + cfg.bolt.strikeTime));
     const hits = Math.ceil(end / cfg.wet.invuln);
     const worstWet = Math.min(99, this.wet + hits * cfg.wet.perHit);
-    const stage = Math.min(3, wetStage(cfg, worstWet));
-    const cd = cfg.wet.cooldown[stage];
     const react = cfg.bolt.reaction + cfg.bolt.inputLag;
-    const safe = cfg.bolt.width / 2 + cfg.plane.radius + cfg.bolt.margin;
-    const swipeLen = cfg.plane.bSwipeCap;
-    const nDirs = maxDashes >= 3 ? 12 : 16;
-    const dirs: ([number, number] | null)[] = [null];
-    for (let i = 0; i < nDirs; i++) {
-      const a = (i / nDirs) * Math.PI * 2;
-      dirs.push([Math.cos(a), Math.sin(a)]);
-    }
+    const safeX = cfg.bolt.width / 2 + cfg.plane.radius + cfg.bolt.margin;
+    const safeY = cfg.plane.radius + cfg.bolt.margin;
+    const opts = [0, -1, 1, -0.5, 0.5];
     const sun = this.sun ? { ...this.sun } : null;
     const gust = this.gust ? { ...this.gust } : null;
     const budgetMs = 20;
     const scroll = this.scroll;
     const sunVx = scroll * cfg.world.sunDrift;
 
-    const sim = (plan: ([number, number] | null)[], record: boolean) => {
+    const sim = (plan: number[], record: boolean) => {
       const p = clonePlane(this.plane);
       const path: { x: number; y: number }[] = [];
       let t = 0;
-      let next = 0;
-      let nextAt = Math.max(react, p.cooldown);
       let n = 0;
       while (t < end) {
-        if (next < plan.length && t >= nextAt && p.cooldown <= 0) {
-          const d = plan[next++];
-          if (d) startDash(cfg, p, worstWet, { dx: d[0], dy: d[1], len: swipeLen });
-          nextAt = t + (d ? cd : 0);
-        }
+        if (t >= react) p.target = plan[Math.min(plan.length - 1, Math.floor((t - react) / 0.5))];
         if (sun) sun.x = this.sun!.x - sunVx * t;
         const inS = sun ? this.inSun(p.x, p.y, sun, sun.age + t) : false;
         const g = (gust ? this.gustVy(gust, gust.age + t) : 0) + this.thermalVy(p.x, p.y, scroll * t);
         const ox = p.x;
-        stepPlane(cfg, p, STEP, { wet: worstWet, gustVy: g, inSun: inS });
+        const oy = p.y;
+        stepPlane(cfg, p, STEP, { wet: worstWet, airVy: g, inSun: inS, scroll });
         t += STEP;
         for (const b of bolts) {
           if (t >= b.strikeAt && t - STEP < b.strikeAt + cfg.bolt.strikeTime) {
-            if (segXDist(ox, p.x, b.x - scroll * t) < safe) return null;
+            if (segXDist(ox, p.x, b.x - scroll * t) < safeX && Math.min(oy, p.y) < b.bottom + safeY) return null;
           }
         }
         if (record && n++ % 4 === 0) path.push({ x: p.x, y: p.y });
@@ -737,37 +712,15 @@ export class World {
       return record ? path : [];
     };
 
-    const tryPlan = (plan: ([number, number] | null)[]) => {
-      if (sim(plan, false)) return sim(plan, true);
-      return null;
+    const plans: number[][] = [];
+    const build = (prefix: number[]) => {
+      if (prefix.length === phases) { plans.push(prefix); return; }
+      for (const o of opts) build([...prefix, o]);
     };
-
-    for (const d1 of dirs) {
-      const r = tryPlan([d1]);
-      if (r) return r;
-    }
-    for (const d1 of dirs) {
-      if (!d1) continue;
-      for (const d2 of dirs) {
-        if (!d2) continue;
-        const r = tryPlan([d1, d2]);
-        if (r) return r;
-        if (performance.now() - t0 > budgetMs) return null;
-      }
-    }
-    if (maxDashes >= 3) {
-      for (const d1 of dirs) {
-        if (!d1) continue;
-        for (const d2 of dirs) {
-          if (!d2) continue;
-          for (const d3 of dirs) {
-            if (!d3) continue;
-            const r = tryPlan([d1, d2, d3]);
-            if (r) return r;
-            if (performance.now() - t0 > budgetMs) return null;
-          }
-        }
-      }
+    build([]);
+    for (const plan of plans) {
+      if (sim(plan, false)) return sim(plan, true);
+      if (performance.now() - t0 > budgetMs) return null;
     }
     return null;
   }

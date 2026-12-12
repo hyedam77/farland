@@ -28,44 +28,44 @@ function openPanel() {
 }
 
 // ---------- 입력 ----------
-let active: { id: number; x0: number; y0: number } | null = null;
+// 누른 채 위로 끌면 기수 들기, 아래로 끌면 기수 숙이기. 손을 떼면 기수가 수평으로 돌아옴.
+let active: { id: number; x0: number; y0: number; moved: number } | null = null;
+
+function onTitleButton(x: number, y: number) {
+  return game.state === 'title' && (hit(UI.tune, x, y) || hit(UI.sound, x, y));
+}
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   unlockAudio();
-  if (active) return; // 첫 손가락만
+  if (active || panel.open) return; // 첫 손가락만
   const p = renderer.toLogical(e.clientX, e.clientY);
-  active = { id: e.pointerId, x0: p.x, y0: p.y };
-  renderer.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  active = { id: e.pointerId, x0: p.x, y0: p.y, moved: 0 };
+  if (!onTitleButton(p.x, p.y)) {
+    if (game.state === 'title') renderer.resetOver();
+    game.onPress();
+  }
+  renderer.stick = game.state === 'play' ? { x0: p.x, y0: p.y, v: 0 } : null;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (!active || e.pointerId !== active.id || !renderer.drag) return;
+  if (!active || e.pointerId !== active.id) return;
   const p = renderer.toLogical(e.clientX, e.clientY);
-  renderer.drag.x1 = p.x;
-  renderer.drag.y1 = p.y;
+  active.moved = Math.max(active.moved, Math.hypot(p.x - active.x0, p.y - active.y0));
+  const v = Math.max(-1, Math.min(1, (active.y0 - p.y) / cfg.plane.stickRange));
+  game.onControl(v);
+  if (renderer.stick) renderer.stick.v = v;
 });
 
 function endPointer(e: PointerEvent, cancelled: boolean) {
   if (!active || e.pointerId !== active.id) return;
-  const p = renderer.toLogical(e.clientX, e.clientY);
-  const dx = p.x - active.x0;
-  const dy = p.y - active.y0;
-  const x0 = active.x0, y0 = active.y0;
+  const { x0, y0, moved } = active;
   active = null;
-  renderer.drag = null;
+  renderer.stick = null;
+  game.onControl(0);
   if (cancelled || panel.open) return;
-  const len = Math.hypot(dx, dy);
-  if (len >= cfg.plane.minSwipe) {
-    // 버튼 위에서 시작한 스와이프도 대시로 (화면 어디서나)
-    if (game.state === 'title') renderer.resetOver();
-    const wasPlaying = game.state === 'title' || game.state === 'play';
-    game.onSwipe({ dx, dy, len });
-    if (wasPlaying) renderer.windFrom(x0, y0, dx, dy);
-  } else {
-    tap(x0, y0);
-  }
+  if (moved < 15) tap(x0, y0);
 }
 canvas.addEventListener('pointerup', (e) => endPointer(e, false));
 canvas.addEventListener('pointercancel', (e) => endPointer(e, true));
@@ -96,26 +96,30 @@ function tap(x: number, y: number) {
   }
 }
 
-// 데스크톱 확인용 키보드: 방향키/WASD = 대시, P/Esc = 일시정지, Space = 다시
-const KEYS: Record<string, [number, number]> = {
-  ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
-  w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0],
-};
+// 데스크톱 확인용 키보드: ↑/W = 기수 들기, ↓/S = 숙이기, P/Esc = 일시정지, Space = 시작/다시
+const held = new Set<string>();
+function keyControl() {
+  const up = held.has('ArrowUp') || held.has('w');
+  const down = held.has('ArrowDown') || held.has('s');
+  game.onControl(up === down ? 0 : up ? 1 : -1);
+}
 window.addEventListener('keydown', (e) => {
   if (panel.open) return;
   unlockAudio();
-  const k = KEYS[e.key];
-  if (k) {
+  if (['ArrowUp', 'ArrowDown', 'w', 's'].includes(e.key)) {
     e.preventDefault();
-    game.onSwipe({ dx: k[0], dy: k[1], len: cfg.plane.bSwipeCap });
+    if (game.state === 'title') game.onPress();
+    held.add(e.key);
+    keyControl();
   } else if (e.key === 'p' || e.key === 'Escape') {
     if (game.state === 'paused') game.resume();
     else game.pause();
-  } else if (e.key === ' ' && game.state === 'over' && game.stateT >= 0.5) {
-    renderer.resetOver();
-    game.retry();
+  } else if (e.key === ' ') {
+    if (game.state === 'title') game.onPress();
+    else if (game.state === 'over' && game.stateT >= 0.5) { renderer.resetOver(); game.retry(); }
   }
 });
+window.addEventListener('keyup', (e) => { held.delete(e.key); keyControl(); });
 
 // 스크롤·확대·당겨서 새로고침 막기
 for (const ev of ['touchstart', 'touchmove', 'gesturestart', 'dblclick'] as const) {

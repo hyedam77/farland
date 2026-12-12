@@ -6,11 +6,8 @@ export const W = 360;
 export const H = 640;
 export const STEP = 1 / 120; // 초당 120번 고정 간격 물리
 
-export type DashMode = 'A' | 'B';
 export type SunEndMode = 'A' | 'B' | 'C';
 export type SunRain = 'evaporate' | 'collide';
-/** 조작 방식: 종이비행기는 엔진이 없으니 바람과 공기 흐름으로만 움직인다 */
-export type FlightMode = 'hybrid' | 'wind' | 'thermal';
 
 /** [시각, 값] 키프레임. 시각 사이는 선형 보간, 마지막 이후는 extra(초당 증가량)를 더함. */
 export type Keyframes = [number, number][];
@@ -20,30 +17,21 @@ export function defaultConfig() {
     plane: {
       drawSize: 32,
       radius: 10, // 판정 반지름
-      minSwipe: 20, // 이보다 짧으면 대시 아님
-      dashMode: 'A' as DashMode, // A: 거리 고정, B: 스와이프 길이 비례
-      dashDist: 140, // 보송 상태 대시 거리
-      decay: 7, // 바람에 밀린 속도 = 초기속도 × e^(−decay×t) (부드럽게 밀림)
-      bMin: 80, // 방식 B 최소 거리
-      bMax: 200, // 방식 B 최대 거리
-      bSwipeCap: 200, // 방식 B에서 이 길이 이상 스와이프는 최대 거리
-      bufferTime: 0.15, // 쿨다운 중 스와이프 보관 시간
       startX: 110,
-      startY: 300,
-      homeX: 110, // 대시가 끝나면 천천히 돌아가는 기본 가로 위치
-      homeDrift: 25, // 기본 위치로 돌아가는 속도 px/s
+      startY: 280,
+      stickRange: 70, // 누른 채 이만큼 끌면 기수 최대
     },
-    // 나는 방식. 스와이프 = 내가 부는 바람(push 배율), 중력 = 늘 천천히 가라앉음
+    // 글라이더 비행. 엔진이 없어서 기수 각도로 속도와 높이를 맞바꾼다.
     flight: {
-      mode: 'hybrid' as FlightMode,
-      pushHybrid: 0.85,
-      gravHybrid: 22,
-      pushWind: 1.0,
-      gravWind: 15,
-      pushThermal: 0.5,
-      gravThermal: 32,
-      thermalEvery: 5, // 공기 기둥 평균 간격(초)
-      thermalLift: 75, // 상승기류 안에서 위로 뜨는 속도 px/s
+      maxPitch: 0.6, // 기수 최대 각도 (라디안, 약 34도)
+      pitchRate: 2.4, // 기수가 돌아가는 속도 (라디안/초)
+      gravity: 110, // 기수를 숙이면 빨라지고 들면 느려지는 세기
+      drag: 0.5, // 평소 속도로 돌아가려는 공기 저항
+      stallSpeed: 55, // 이보다 느리면 실속 (기수가 떨어짐)
+      maxSpeed: 280,
+      sink: 20, // 가만히 있어도 가라앉는 속도 px/s
+      thermalEvery: 4, // 공기 기둥 평균 간격(초)
+      thermalLift: 80, // 상승기류 안에서 위로 뜨는 속도 px/s
       thermalSink: 45, // 하강기류 안에서 눌리는 속도 px/s
       downAfter: 30, // 이 시각부터 하강기류도 섞여 나옴
       seaWet: 50, // 바다에 닿아 있으면 초당 젖음 %
@@ -56,9 +44,8 @@ export function defaultConfig() {
     wet: {
       // 단계: 보송 0~24 / 축축 25~49 / 흠뻑 50~74 / 한계 75~99 / 100 추락
       thresholds: [25, 50, 75, 100],
-      distMul: [1.0, 0.85, 0.7, 0.55],
-      cooldown: [0.15, 0.2, 0.25, 0.3],
-      sag: [0, 10, 25, 40], // 아래로 처지는 속도 px/s
+      control: [1.0, 0.85, 0.7, 0.55], // 조종 반응(기수 드는 각도·속도) 배율
+      sag: [0, 10, 25, 40], // 더 가라앉는 속도 px/s
       perHit: 8, // 빗방울 1회 피격
       invuln: 0.5, // 피격 직후 빗방울 무적
     },
@@ -67,6 +54,8 @@ export function defaultConfig() {
       strikeTime: 0.15, // 낙뢰 판정 시간
       scorchTime: 0.8, // 그을린 잔상(판정 없음)
       reaction: 0.25, // 사람 반응 시간 가정
+      depthMin: 230, // 번개가 구름에서 내려오는 깊이(y) 최소
+      depthFullChance: 0.3, // 바다까지 내리치는 번개 비율
       inputLag: 0.05, // 터치 입력 지연 가정
       margin: 8, // 최소 안전 여유
       minGap: 36, // 두 기둥 사이 최소 간격
@@ -162,11 +151,4 @@ export function wetStage(cfg: Config, wet: number): number {
   const th = cfg.wet.thresholds;
   for (let i = 0; i < th.length; i++) if (wet < th[i]) return i;
   return 4;
-}
-
-export function flightParams(cfg: Config) {
-  const f = cfg.flight;
-  if (f.mode === 'wind') return { push: f.pushWind, gravity: f.gravWind, thermals: false };
-  if (f.mode === 'thermal') return { push: f.pushThermal, gravity: f.gravThermal, thermals: true };
-  return { push: f.pushHybrid, gravity: f.gravHybrid, thermals: true };
 }

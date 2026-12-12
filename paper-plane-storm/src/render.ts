@@ -48,7 +48,7 @@ export class Renderer {
   lastP: { x: number; y: number } | null = null;
   trail: { x: number; y: number; life: number }[] = [];
   winds: { x: number; y: number; len: number; v: number }[] = [];
-  puffs: { x: number; y: number; ux: number; uy: number; life: number }[] = [];
+  stick: { x0: number; y0: number; v: number } | null = null;
   confettiDone = false;
   debug = false;
   drag: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -79,19 +79,6 @@ export class Renderer {
   consume(events: FxEvent[], world: World) {
     for (const e of events) {
       switch (e.type) {
-        case 'dash': {
-          // 바람이 비행기에 부딪혀 감싸고 지나감 (비행기가 스스로 내는 힘이 아님)
-          sfx.dash();
-          const ca = Math.cos(e.angle), sa = Math.sin(e.angle);
-          for (let i = 0; i < 10; i++) {
-            const off = (Math.random() - 0.5) * 36;
-            const back = 20 + Math.random() * 30;
-            const v = 380 + Math.random() * 200;
-            this.particles.push({ x: e.x - ca * back - sa * off, y: e.y - sa * back + ca * off, vx: ca * v, vy: sa * v, life: 0, max: 0.3, size: 1.8, color: 'rgba(235,248,255,0.85)', kind: 'streak' });
-          }
-          this.wobble = Math.max(this.wobble, 0.25);
-          break;
-        }
         case 'sea':
           for (let i = 0; i < 10; i++) {
             this.particles.push({ x: world.plane.x + (Math.random() - 0.5) * 20, y: world.cfg.world.seaTop, vx: (Math.random() - 0.6) * 120, vy: -80 - Math.random() * 120, life: 0, max: 0.6, size: 2.5, color: '#bfe2ff', kind: 'dot' });
@@ -134,42 +121,6 @@ export class Renderer {
           break;
       }
     }
-  }
-
-  /** 손가락에서 나가는 바람: 스와이프한 자리에서 그 방향으로 바람 줄기가 날아감 */
-  windFrom(x0: number, y0: number, dx: number, dy: number) {
-    const n = Math.hypot(dx, dy) || 1;
-    const ux = dx / n, uy = dy / n;
-    for (let i = 0; i < 14; i++) {
-      const t = Math.random();
-      const off = (Math.random() - 0.5) * 40;
-      const v = 500 + Math.random() * 300;
-      this.particles.push({
-        x: x0 + dx * t * 0.6 - uy * off, y: y0 + dy * t * 0.6 + ux * off,
-        vx: ux * v, vy: uy * v, life: 0, max: 0.45, size: 2.2, color: 'rgba(240,250,255,0.75)', kind: 'streak',
-      });
-    }
-    this.puffs.push({ x: x0 + dx * 0.5, y: y0 + dy * 0.5, ux, uy, life: 0 });
-  }
-
-  private drawPuffs(dt: number) {
-    const ctx = this.ctx;
-    for (const p of this.puffs) {
-      p.life += dt;
-      p.x += p.ux * 420 * dt;
-      p.y += p.uy * 420 * dt;
-      const a = Math.max(0, 1 - p.life / 0.5);
-      ctx.strokeStyle = `rgba(255,255,255,${0.5 * a})`;
-      ctx.lineWidth = 2.5;
-      const ang = Math.atan2(p.uy, p.ux);
-      // 휘어지는 바람 곡선 3줄
-      for (let k = -1; k <= 1; k++) {
-        ctx.beginPath();
-        ctx.arc(p.x - p.ux * 20, p.y - p.uy * 20 + k * 0, 18 + p.life * 40, ang - 0.6 + k * 0.15, ang + 0.6 + k * 0.15);
-        ctx.stroke();
-      }
-    }
-    this.puffs = this.puffs.filter((p) => p.life < 0.5);
   }
 
   /** 상승기류(따뜻한 빛, 위로 흐르는 줄)와 하강기류(차가운 빛, 아래로) */
@@ -256,7 +207,6 @@ export class Renderer {
       this.drawGust(w);
       this.updateParticles(w, dt, g);
       this.drawPlane(g, dt, speed);
-      this.drawPuffs(dt);
       this.drawBolts(w, true);
       if (this.debug) this.drawDebugWorld(g);
     } else {
@@ -270,7 +220,7 @@ export class Renderer {
       ctx.fillRect(0, 0, W, H);
       this.flash -= dt * 2.5;
     }
-    if (g.state === 'play' && this.drag) this.drawDrag();
+    if (g.state === 'play' && this.stick) this.drawStick();
     if (playing && g.state !== 'over') this.drawHud(g);
     this.drawNotices(g);
     if (g.state === 'paused') this.drawPause();
@@ -580,14 +530,8 @@ export class Renderer {
     const w = g.world;
     const p = w.plane;
     const ctx = this.ctx;
-    // 실제 진행 방향(앞으로 나는 속도 + 위아래 움직임)으로 기수를 들고 숙임
-    if (this.lastP && dt > 0) {
-      const vx = speed + (p.x - this.lastP.x) / dt;
-      const vy = (p.y - this.lastP.y) / dt;
-      const target = Math.max(-0.9, Math.min(0.9, Math.atan2(vy, Math.max(40, vx))));
-      this.pitch += (target - this.pitch) * Math.min(1, dt * 10);
-    }
-    this.lastP = { x: p.x, y: p.y };
+    // 화면에서는 y가 아래로 커지므로 기수 들기(+)는 반시계 회전
+    this.pitch = -p.pitch;
 
     // 비행운: 지나온 자리가 세상과 함께 뒤로 흘러감
     for (const t of this.trail) { t.x -= speed * dt; t.life += dt; }
@@ -633,7 +577,15 @@ export class Renderer {
       ctx.fill();
       this.stageFlash -= dt;
     }
-    this.planeShape(x, y, a, color, sc, Math.sin(this.t * 18) * (p.dashT >= 0 ? 0.2 : 0.06));
+    // 실속하면 날개가 크게 떨리고 기체가 흔들림
+    if (p.stalled && !w.dead) a += Math.sin(this.t * 30) * 0.08;
+    this.planeShape(x, y, a, color, sc, Math.sin(this.t * 18) * (p.stalled ? 0.25 : 0.06));
+    if (p.stalled && !w.dead) {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('실속!', p.x, p.y - 22);
+    }
     ctx.globalAlpha = 1;
     if (this.dryText > 0) {
       ctx.fillStyle = `rgba(255,240,150,${Math.min(1, this.dryText)})`;
@@ -684,18 +636,29 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawDrag() {
-    const d = this.drag!;
+  /** 누른 자리 조종 표시: 위로 끌면 기수 들기, 아래로 끌면 숙이기 */
+  private drawStick() {
+    const st = this.stick!;
     const ctx = this.ctx;
-    const len = Math.hypot(d.x1 - d.x0, d.y1 - d.y0);
-    if (len < 8) return;
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(d.x0, d.y0);
-    ctx.lineTo(d.x1, d.y1);
+    ctx.moveTo(st.x0, st.y0 - 60);
+    ctx.lineTo(st.x0, st.y0 + 60);
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.arc(st.x0, st.y0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.arc(st.x0, st.y0 - st.v * 60, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillText('기수 들기', st.x0, st.y0 - 70);
+    ctx.fillText('숙이기', st.x0, st.y0 + 80);
   }
 
   // ---------- HUD ----------
@@ -780,27 +743,27 @@ export class Renderer {
     const fy = 340 + Math.sin(this.t * 1.6) * 18;
     this.planeShape(W / 2 + Math.sin(this.t * 0.9) * 24, fy, Math.cos(this.t * 1.6) * 0.3, '#ffffff', 1.8, Math.sin(this.t * 18) * 0.08);
     // 스와이프 손가락 안내
-    const k = (this.t % 1.6) / 1.6;
-    const hx = W / 2 - 50 + k * 100;
-    ctx.globalAlpha = k < 0.8 ? 1 : (1 - k) * 5;
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-    ctx.lineWidth = 4;
+    const hy = 455 + Math.sin(this.t * 2) * 22;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(W / 2 - 50, 470);
-    ctx.lineTo(hx, 470);
+    ctx.moveTo(W / 2, 425);
+    ctx.lineTo(W / 2, 485);
     ctx.stroke();
     ctx.fillStyle = '#fff';
     ctx.beginPath();
-    ctx.arc(hx, 470, 12, 0, Math.PI * 2);
+    ctx.arc(W / 2, hy, 12, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 1;
     ctx.font = 'bold 18px sans-serif';
     ctx.fillStyle = '#fff';
-    ctx.fillText('화면을 밀어 바람을 불어 주세요', W / 2, 520);
+    ctx.fillText('누른 채 위아래로 끌어 기수를 조종', W / 2, 520);
+    ctx.font = '13px sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillText('상승기류를 타면 떠올라요', W / 2, 540);
     if (g.saved.best > 0) {
       ctx.font = '15px sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.8)';
-      ctx.fillText(`최고 기록 ${g.saved.best.toFixed(1)}초`, W / 2, 552);
+      ctx.fillText(`최고 기록 ${g.saved.best.toFixed(1)}초`, W / 2, 566);
     }
     this.button(UI.tune, '튜닝', 13, 'rgba(0,0,0,0.25)');
     this.button(UI.sound, g.muted ? '소리 끔' : '소리 켬', 13, 'rgba(0,0,0,0.25)');
@@ -956,9 +919,9 @@ export class Renderer {
     const s = w.safety;
     const lines = [
       `실제 ${w.time.toFixed(1)}s  강도 ${w.iclock.toFixed(1)}s${w.iclockFrozen ? ' (멈춤)' : ''}`,
-      `대시 ${w.cfg.plane.dashMode}  햇살 ${w.cfg.sun.endMode}  비 ${w.cfg.sun.rainInside === 'evaporate' ? '증발' : '충돌'}`,
+      `속도 ${w.plane.v.toFixed(0)}${w.plane.stalled ? ' 실속' : ''}  햇살 ${w.cfg.sun.endMode}  비 ${w.cfg.sun.rainInside === 'evaporate' ? '증발' : '충돌'}`,
       `번개검사 ${s.checks} 실패 ${s.fails} 대체 ${s.fallbacks} 건너뜀 ${s.skips} (${s.lastMs.toFixed(1)}ms)`,
-      `시드 ${w.seed}  대시수 ${w.stats.dashes}  햇살회복 ${w.stats.sunRecovered.toFixed(0)}%`,
+      `시드 ${w.seed}  조종 ${w.stats.touches}  햇살회복 ${w.stats.sunRecovered.toFixed(0)}%`,
     ];
     ctx.font = '10px monospace';
     ctx.textAlign = 'left';
