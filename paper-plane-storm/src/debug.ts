@@ -3,7 +3,7 @@
 import { Config, defaultConfig } from './config';
 import { Game } from './game';
 
-const STORE = 'paper-plane-storm.tuning.v1';
+const STORE = 'paper-plane-storm.tuning.v2';
 
 type Field =
   | { label: string; path: string; min: number; max: number; step: number }
@@ -16,8 +16,9 @@ const SECTIONS: Section[] = [
   {
     title: '미결정 사항 (해보고 고르기)',
     fields: [
+      { label: '나는 방식', path: 'flight.mode', options: [['hybrid', '섞기: 바람 + 상승기류'], ['wind', '바람만 (내가 부는 바람이 주력)'], ['thermal', '상승기류 위주 (바람은 약하게)']] },
       { label: '햇살 구멍 축소 후', path: 'sun.endMode', options: [['A', 'A: 최소 반지름에서 멈춤'], ['B', 'B: 더 오래 열림'], ['C', 'C: 회복 속도↑']] },
-      { label: '대시 거리', path: 'plane.dashMode', options: [['A', 'A: 거리 고정'], ['B', 'B: 스와이프 길이 비례']] },
+      { label: '바람 세기', path: 'plane.dashMode', options: [['A', 'A: 항상 같음'], ['B', 'B: 길게 밀수록 셈']] },
       { label: '햇살 안 빗방울', path: 'sun.rainInside', options: [['evaporate', '증발 (안전)'], ['collide', '그대로 맞음']] },
     ],
   },
@@ -34,9 +35,25 @@ const SECTIONS: Section[] = [
     ],
   },
   {
-    title: '비행기와 대시',
+    title: '바람과 공기 흐름',
+    note: '바람 세기는 한 번 밀 때 거리 배율, 중력은 가만히 있을 때 가라앉는 속도예요.',
     fields: [
-      { label: '대시 거리 (A)', path: 'plane.dashDist', min: 60, max: 260, step: 5 },
+      { label: '섞기: 바람 세기', path: 'flight.pushHybrid', min: 0.2, max: 1.5, step: 0.05 },
+      { label: '섞기: 중력 px/s', path: 'flight.gravHybrid', min: 0, max: 80, step: 1 },
+      { label: '바람만: 바람 세기', path: 'flight.pushWind', min: 0.2, max: 1.5, step: 0.05 },
+      { label: '바람만: 중력 px/s', path: 'flight.gravWind', min: 0, max: 80, step: 1 },
+      { label: '상승기류 위주: 바람 세기', path: 'flight.pushThermal', min: 0.2, max: 1.5, step: 0.05 },
+      { label: '상승기류 위주: 중력 px/s', path: 'flight.gravThermal', min: 0, max: 80, step: 1 },
+      { label: '공기 기둥 간격(초)', path: 'flight.thermalEvery', min: 1.5, max: 12, step: 0.5 },
+      { label: '상승기류 세기 px/s', path: 'flight.thermalLift', min: 20, max: 200, step: 5 },
+      { label: '하강기류 세기 px/s', path: 'flight.thermalSink', min: 0, max: 150, step: 5 },
+      { label: '바다에서 젖는 속도 %/s', path: 'flight.seaWet', min: 0, max: 200, step: 5 },
+    ],
+  },
+  {
+    title: '비행기',
+    fields: [
+      { label: '바람에 밀리는 거리 (A)', path: 'plane.dashDist', min: 60, max: 260, step: 5 },
       { label: '감속 계수', path: 'plane.decay', min: 4, max: 24, step: 1 },
       { label: 'B 최소 거리', path: 'plane.bMin', min: 30, max: 200, step: 5 },
       { label: 'B 최대 거리', path: 'plane.bMax', min: 80, max: 320, step: 5 },

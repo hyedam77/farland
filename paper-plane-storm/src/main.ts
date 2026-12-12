@@ -60,7 +60,9 @@ function endPointer(e: PointerEvent, cancelled: boolean) {
   if (len >= cfg.plane.minSwipe) {
     // 버튼 위에서 시작한 스와이프도 대시로 (화면 어디서나)
     if (game.state === 'title') renderer.resetOver();
+    const wasPlaying = game.state === 'title' || game.state === 'play';
     game.onSwipe({ dx, dy, len });
+    if (wasPlaying) renderer.windFrom(x0, y0, dx, dy);
   } else {
     tap(x0, y0);
   }

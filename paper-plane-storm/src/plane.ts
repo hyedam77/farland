@@ -1,5 +1,5 @@
 // 비행기 물리. 게임과 번개 안전 검사가 같은 코드를 쓴다 (기획서 9-3).
-import { Config, W, wetStage } from './config';
+import { Config, W, wetStage, flightParams } from './config';
 
 export interface PlaneState {
   x: number;
@@ -38,7 +38,7 @@ export function clonePlane(p: PlaneState): PlaneState {
 /** 스와이프 하나로 낼 대시 거리 */
 export function dashDistance(cfg: Config, wet: number, swipeLen: number): number {
   const stage = Math.min(3, wetStage(cfg, wet));
-  const mul = cfg.wet.distMul[stage];
+  const mul = cfg.wet.distMul[stage] * flightParams(cfg).push;
   if (cfg.plane.dashMode === 'A') return cfg.plane.dashDist * mul;
   const p = cfg.plane;
   const f = Math.max(0, Math.min(1, (swipeLen - p.minSwipe) / Math.max(1, p.bSwipeCap - p.minSwipe)));
@@ -59,7 +59,7 @@ export function startDash(cfg: Config, p: PlaneState, wet: number, s: Swipe) {
 
 export interface StepEnv {
   wet: number;
-  gustVy: number; // 이번 스텝 기류(위/아래) 속도
+  gustVy: number; // 이번 스텝 공기 흐름(돌풍·상승/하강기류) 세로 속도
   inSun: boolean;
 }
 
@@ -90,7 +90,8 @@ export function stepPlane(cfg: Config, p: PlaneState, dt: number, env: StepEnv):
   const rate = dt / Math.max(0.001, cfg.sun.sagBlend);
   p.sunBlend = target > p.sunBlend ? Math.min(1, p.sunBlend + rate) : Math.max(0, p.sunBlend - rate);
   const stage = Math.min(3, wetStage(cfg, env.wet));
-  dy += cfg.wet.sag[stage] * (1 - p.sunBlend) * dt;
+  // 엔진이 없으니 늘 천천히 가라앉음 (+ 젖을수록 더). 햇살 안에서는 따뜻한 공기가 받쳐 줌
+  dy += (flightParams(cfg).gravity + cfg.wet.sag[stage]) * (1 - p.sunBlend) * dt;
   dy += env.gustVy * dt;
   // 대시가 끝나면 기본 가로 위치로 천천히 돌아감 (계속 앞으로 나는 느낌)
   if (p.dashT < 0) {

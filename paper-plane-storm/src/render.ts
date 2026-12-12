@@ -48,6 +48,7 @@ export class Renderer {
   lastP: { x: number; y: number } | null = null;
   trail: { x: number; y: number; life: number }[] = [];
   winds: { x: number; y: number; len: number; v: number }[] = [];
+  puffs: { x: number; y: number; ux: number; uy: number; life: number }[] = [];
   confettiDone = false;
   debug = false;
   drag: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -78,12 +79,22 @@ export class Renderer {
   consume(events: FxEvent[], world: World) {
     for (const e of events) {
       switch (e.type) {
-        case 'dash':
+        case 'dash': {
+          // 바람이 비행기에 부딪혀 감싸고 지나감 (비행기가 스스로 내는 힘이 아님)
           sfx.dash();
-          for (let i = 0; i < 8; i++) {
-            const a = e.angle + Math.PI + (Math.random() - 0.5) * 0.9;
-            const v = 80 + Math.random() * 140;
-            this.particles.push({ x: e.x, y: e.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: 0.35, size: 2, color: 'rgba(230,245,255,0.9)', kind: 'streak' });
+          const ca = Math.cos(e.angle), sa = Math.sin(e.angle);
+          for (let i = 0; i < 10; i++) {
+            const off = (Math.random() - 0.5) * 36;
+            const back = 20 + Math.random() * 30;
+            const v = 380 + Math.random() * 200;
+            this.particles.push({ x: e.x - ca * back - sa * off, y: e.y - sa * back + ca * off, vx: ca * v, vy: sa * v, life: 0, max: 0.3, size: 1.8, color: 'rgba(235,248,255,0.85)', kind: 'streak' });
+          }
+          this.wobble = Math.max(this.wobble, 0.25);
+          break;
+        }
+        case 'sea':
+          for (let i = 0; i < 10; i++) {
+            this.particles.push({ x: world.plane.x + (Math.random() - 0.5) * 20, y: world.cfg.world.seaTop, vx: (Math.random() - 0.6) * 120, vy: -80 - Math.random() * 120, life: 0, max: 0.6, size: 2.5, color: '#bfe2ff', kind: 'dot' });
           }
           break;
         case 'hit':
@@ -123,7 +134,87 @@ export class Renderer {
           break;
       }
     }
-    void world;
+  }
+
+  /** 손가락에서 나가는 바람: 스와이프한 자리에서 그 방향으로 바람 줄기가 날아감 */
+  windFrom(x0: number, y0: number, dx: number, dy: number) {
+    const n = Math.hypot(dx, dy) || 1;
+    const ux = dx / n, uy = dy / n;
+    for (let i = 0; i < 14; i++) {
+      const t = Math.random();
+      const off = (Math.random() - 0.5) * 40;
+      const v = 500 + Math.random() * 300;
+      this.particles.push({
+        x: x0 + dx * t * 0.6 - uy * off, y: y0 + dy * t * 0.6 + ux * off,
+        vx: ux * v, vy: uy * v, life: 0, max: 0.45, size: 2.2, color: 'rgba(240,250,255,0.75)', kind: 'streak',
+      });
+    }
+    this.puffs.push({ x: x0 + dx * 0.5, y: y0 + dy * 0.5, ux, uy, life: 0 });
+  }
+
+  private drawPuffs(dt: number) {
+    const ctx = this.ctx;
+    for (const p of this.puffs) {
+      p.life += dt;
+      p.x += p.ux * 420 * dt;
+      p.y += p.uy * 420 * dt;
+      const a = Math.max(0, 1 - p.life / 0.5);
+      ctx.strokeStyle = `rgba(255,255,255,${0.5 * a})`;
+      ctx.lineWidth = 2.5;
+      const ang = Math.atan2(p.uy, p.ux);
+      // 휘어지는 바람 곡선 3줄
+      for (let k = -1; k <= 1; k++) {
+        ctx.beginPath();
+        ctx.arc(p.x - p.ux * 20, p.y - p.uy * 20 + k * 0, 18 + p.life * 40, ang - 0.6 + k * 0.15, ang + 0.6 + k * 0.15);
+        ctx.stroke();
+      }
+    }
+    this.puffs = this.puffs.filter((p) => p.life < 0.5);
+  }
+
+  /** 상승기류(따뜻한 빛, 위로 흐르는 줄)와 하강기류(차가운 빛, 아래로) */
+  private drawThermals(w: World) {
+    const ctx = this.ctx;
+    const sea = w.cfg.world.seaTop;
+    for (const t of w.thermals) {
+      const a = Math.min(1, t.age / 0.4);
+      const g = ctx.createLinearGradient(0, t.top, 0, sea);
+      if (t.up) {
+        g.addColorStop(0, 'rgba(255,200,140,0)');
+        g.addColorStop(0.4, `rgba(255,200,140,${0.16 * a})`);
+        g.addColorStop(1, `rgba(255,190,120,${0.26 * a})`);
+      } else {
+        g.addColorStop(0, `rgba(40,60,110,${0.3 * a})`);
+        g.addColorStop(1, 'rgba(40,60,110,0.02)');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(t.x - t.w / 2, t.top, t.w, sea - t.top);
+      // 흐르는 공기 줄
+      ctx.strokeStyle = t.up ? `rgba(255,235,200,${0.55 * a})` : `rgba(190,210,255,${0.45 * a})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      const speed = t.up ? -90 : 70;
+      for (let i = 0; i < 4; i++) {
+        const lx = t.x - t.w / 2 + (t.w * (i + 0.5)) / 4;
+        const span = sea - t.top;
+        for (let j = 0; j < span / 60; j++) {
+          let y = t.top + ((j * 60 + this.t * speed + i * 23) % span + span) % span;
+          const wob = Math.sin(y * 0.05 + i) * 3;
+          ctx.moveTo(lx + wob, y);
+          ctx.lineTo(lx + wob, y + (t.up ? 16 : -16) * -1);
+        }
+      }
+      ctx.stroke();
+      // 방향 화살표
+      const ay = t.up ? sea - 30 : t.top + 40;
+      ctx.fillStyle = t.up ? `rgba(255,225,170,${0.8 * a})` : `rgba(180,200,255,${0.7 * a})`;
+      const d = t.up ? -1 : 1;
+      ctx.beginPath();
+      ctx.moveTo(t.x, ay + d * 12);
+      ctx.lineTo(t.x - 10, ay - d * 6);
+      ctx.lineTo(t.x + 10, ay - d * 6);
+      ctx.fill();
+    }
   }
 
   frame(g: Game, dt: number) {
@@ -156,6 +247,7 @@ export class Renderer {
     const speed = g.state === 'title' ? 110 : g.state === 'play' ? w.scroll : g.state === 'dying' ? w.scroll * 0.4 : 0;
     this.drawSky(w, dt, speed);
     if (playing) {
+      this.drawThermals(w);
       this.drawSun(w);
       this.drawBolts(w, false);
       this.drawCeiling(w);
@@ -164,6 +256,7 @@ export class Renderer {
       this.drawGust(w);
       this.updateParticles(w, dt, g);
       this.drawPlane(g, dt, speed);
+      this.drawPuffs(dt);
       this.drawBolts(w, true);
       if (this.debug) this.drawDebugWorld(g);
     } else {
@@ -512,17 +605,6 @@ export class Renderer {
       }
     }
 
-    // 대시 잔상
-    if (p.dashT >= 0 && p.dashT < 0.15) this.ghosts.push({ x: p.x, y: p.y, a: this.pitch, life: 0 });
-    for (const gh of this.ghosts) {
-      gh.life += dt;
-      gh.x -= speed * dt;
-      ctx.globalAlpha = Math.max(0, 0.35 * (1 - gh.life / 0.25));
-      this.planeShape(gh.x, gh.y, gh.a, '#dff1ff', 1, 0);
-    }
-    ctx.globalAlpha = 1;
-    this.ghosts = this.ghosts.filter((gh) => gh.life < 0.25);
-
     let x = p.x, y = p.y, a = this.pitch, sc = 1;
     let color = mix('#ffffff', '#3a5a9a', Math.min(1, w.wet / 100));
     if (w.dead === 'bolt') color = '#1d1d22';
@@ -551,7 +633,7 @@ export class Renderer {
       ctx.fill();
       this.stageFlash -= dt;
     }
-    this.planeShape(x, y, a, color, sc, Math.sin(this.t * 18) * (p.dashT >= 0 ? 0.25 : 0.08));
+    this.planeShape(x, y, a, color, sc, Math.sin(this.t * 18) * (p.dashT >= 0 ? 0.2 : 0.06));
     ctx.globalAlpha = 1;
     if (this.dryText > 0) {
       ctx.fillStyle = `rgba(255,240,150,${Math.min(1, this.dryText)})`;
@@ -714,7 +796,7 @@ export class Renderer {
     ctx.globalAlpha = 1;
     ctx.font = 'bold 18px sans-serif';
     ctx.fillStyle = '#fff';
-    ctx.fillText('화면을 밀어서 날리기', W / 2, 520);
+    ctx.fillText('화면을 밀어 바람을 불어 주세요', W / 2, 520);
     if (g.saved.best > 0) {
       ctx.font = '15px sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.8)';

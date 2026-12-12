@@ -8,8 +8,10 @@ function run(w: World, sec: number) {
 }
 
 describe('대시', () => {
-  it('보송 상태 대시는 약 140px 이동한다', () => {
+  it('바람만 모드, 중력 0이면 보송 상태 한 번 밀면 약 140px 이동한다', () => {
     const cfg = defaultConfig();
+    cfg.flight.mode = 'wind';
+    cfg.flight.gravWind = 0;
     const p = newPlane(cfg);
     startDash(cfg, p, 0, { dx: 0, dy: -1, len: 100 });
     const y0 = p.y;
@@ -36,7 +38,7 @@ describe('대시', () => {
     cfg.curve.rainScale = 0;
     const w = new World(cfg, 1);
     for (let i = 0; i < 5; i++) { w.swipe({ dx: 0, dy: -1, len: 50 }); run(w, 0.3); }
-    expect(w.plane.y).toBe(cfg.plane.radius);
+    expect(w.plane.y).toBeLessThan(cfg.plane.radius + 10);
     expect(w.dead).toBeNull();
   });
 });
@@ -83,6 +85,42 @@ describe('젖음', () => {
     expect(w.sunRadius(s, cfg.sun.warn + 6.5)).toBe(cfg.sun.minR);
     cfg.sun.endMode = 'C';
     expect(w.sunRadius(s, cfg.sun.warn + 6.5)).toBe(0);
+  });
+});
+
+describe('나는 방식', () => {
+  it('아무것도 안 하면 천천히 가라앉는다', () => {
+    const cfg = defaultConfig();
+    cfg.curve.rainScale = 0;
+    const w = new World(cfg, 1);
+    w.nextThermal = Infinity;
+    w.nextSun = Infinity;
+    const y0 = w.plane.y;
+    run(w, 2);
+    expect(w.plane.y - y0).toBeGreaterThan(30);
+  });
+
+  it('상승기류 안에서는 떠오른다', () => {
+    const cfg = defaultConfig();
+    cfg.curve.rainScale = 0;
+    const w = new World(cfg, 1);
+    w.nextThermal = Infinity;
+    w.nextSun = Infinity;
+    w.thermals.push({ x: w.plane.x, w: 2000, top: 0, up: true, age: 1 });
+    const y0 = w.plane.y;
+    run(w, 1);
+    expect(w.plane.y).toBeLessThan(y0 - 30);
+  });
+
+  it('바다에 닿아 있으면 젖는다', () => {
+    const cfg = defaultConfig();
+    cfg.curve.rainScale = 0;
+    const w = new World(cfg, 1);
+    w.nextThermal = Infinity;
+    w.nextSun = Infinity;
+    w.plane.y = cfg.world.seaTop - cfg.plane.radius;
+    run(w, 1);
+    expect(w.wet).toBeGreaterThan(40);
   });
 });
 

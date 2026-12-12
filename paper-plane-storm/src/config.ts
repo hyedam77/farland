@@ -9,6 +9,8 @@ export const STEP = 1 / 120; // 초당 120번 고정 간격 물리
 export type DashMode = 'A' | 'B';
 export type SunEndMode = 'A' | 'B' | 'C';
 export type SunRain = 'evaporate' | 'collide';
+/** 조작 방식: 종이비행기는 엔진이 없으니 바람과 공기 흐름으로만 움직인다 */
+export type FlightMode = 'hybrid' | 'wind' | 'thermal';
 
 /** [시각, 값] 키프레임. 시각 사이는 선형 보간, 마지막 이후는 extra(초당 증가량)를 더함. */
 export type Keyframes = [number, number][];
@@ -21,7 +23,7 @@ export function defaultConfig() {
       minSwipe: 20, // 이보다 짧으면 대시 아님
       dashMode: 'A' as DashMode, // A: 거리 고정, B: 스와이프 길이 비례
       dashDist: 140, // 보송 상태 대시 거리
-      decay: 12, // 속도 = 초기속도 × e^(−decay×t)
+      decay: 7, // 바람에 밀린 속도 = 초기속도 × e^(−decay×t) (부드럽게 밀림)
       bMin: 80, // 방식 B 최소 거리
       bMax: 200, // 방식 B 최대 거리
       bSwipeCap: 200, // 방식 B에서 이 길이 이상 스와이프는 최대 거리
@@ -30,6 +32,21 @@ export function defaultConfig() {
       startY: 300,
       homeX: 110, // 대시가 끝나면 천천히 돌아가는 기본 가로 위치
       homeDrift: 25, // 기본 위치로 돌아가는 속도 px/s
+    },
+    // 나는 방식. 스와이프 = 내가 부는 바람(push 배율), 중력 = 늘 천천히 가라앉음
+    flight: {
+      mode: 'hybrid' as FlightMode,
+      pushHybrid: 0.85,
+      gravHybrid: 22,
+      pushWind: 1.0,
+      gravWind: 15,
+      pushThermal: 0.5,
+      gravThermal: 32,
+      thermalEvery: 5, // 공기 기둥 평균 간격(초)
+      thermalLift: 75, // 상승기류 안에서 위로 뜨는 속도 px/s
+      thermalSink: 45, // 하강기류 안에서 눌리는 속도 px/s
+      downAfter: 30, // 이 시각부터 하강기류도 섞여 나옴
+      seaWet: 50, // 바다에 닿아 있으면 초당 젖음 %
     },
     // 횡스크롤: 비행기는 오른쪽으로 날고 세상이 왼쪽으로 흐른다
     world: {
@@ -145,4 +162,11 @@ export function wetStage(cfg: Config, wet: number): number {
   const th = cfg.wet.thresholds;
   for (let i = 0; i < th.length; i++) if (wet < th[i]) return i;
   return 4;
+}
+
+export function flightParams(cfg: Config) {
+  const f = cfg.flight;
+  if (f.mode === 'wind') return { push: f.pushWind, gravity: f.gravWind, thermals: false };
+  if (f.mode === 'thermal') return { push: f.pushThermal, gravity: f.gravThermal, thermals: true };
+  return { push: f.pushHybrid, gravity: f.gravHybrid, thermals: true };
 }

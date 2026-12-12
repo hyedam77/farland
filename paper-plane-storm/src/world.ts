@@ -1,6 +1,6 @@
 // 한 판의 게임 세계: 비행기, 위험 요소, 난이도 감독, 충돌 판정 (기획서 9장).
 // 화면과 분리된 순수 로직이라 테스트와 안전 검사에서 그대로 돌릴 수 있다.
-import { Config, W, STEP, sample, wetStage } from './config';
+import { Config, W, STEP, sample, wetStage, flightParams } from './config';
 import { PlaneState, Swipe, newPlane, startDash, stepPlane, segDist, segXDist, clonePlane } from './plane';
 import { Rng } from './rng';
 
@@ -34,6 +34,15 @@ export interface Gust {
   received: boolean;
 }
 
+/** 공기 기둥: 바다에서 솟는 상승기류(up) 또는 내리누르는 하강기류 */
+export interface Thermal {
+  x: number;
+  w: number;
+  top: number; // 기둥 꼭대기 높이(y)
+  up: boolean;
+  age: number;
+}
+
 export interface Sun {
   x: number;
   y: number;
@@ -51,6 +60,7 @@ export type FxEvent =
   | { type: 'gustWarn'; dir: number }
   | { type: 'sunWarn' }
   | { type: 'sunEnter' }
+  | { type: 'sea' }
   | { type: 'dry' }
   | { type: 'death'; cause: 'bolt' | 'crash' };
 
@@ -76,6 +86,9 @@ export class World {
   bolts: Bolt[] = [];
   gust: Gust | null = null;
   sun: Sun | null = null;
+  thermals: Thermal[] = [];
+  nextThermal = 2;
+  onSea = false;
   dead: null | 'bolt' | 'crash' = null;
   events: FxEvent[] = [];
 
@@ -177,6 +190,22 @@ export class World {
     return r > 0 && Math.hypot(x - s.x, y - s.y) < r;
   }
 
+  /** (x,y)에서 공기 기둥이 주는 세로 속도. dt초 뒤 위치를 보려면 shift = 흐른 거리 */
+  thermalVy(x: number, y: number, shift = 0): number {
+    let v = 0;
+    const f = this.cfg.flight;
+    for (const t of this.thermals) {
+      const tx = t.x - shift;
+      if (Math.abs(x - tx) > t.w / 2 || y < t.top) continue;
+      // 가장자리와 꼭대기는 약하게
+      const edge = Math.min(1, (t.w / 2 - Math.abs(x - tx)) / 14);
+      const topFade = Math.min(1, (y - t.top) / 50);
+      const fadeIn = Math.min(1, t.age / 0.4);
+      v += (t.up ? -f.thermalLift : f.thermalSink) * edge * topFade * fadeIn;
+    }
+    return v;
+  }
+
   gustVy(g: Gust | null = this.gust, age?: number): number {
     if (!g) return 0;
     const a = (age ?? g.age) - this.cfg.gust.warn;
@@ -220,7 +249,8 @@ export class World {
     // 2~3. 비행기 이동 + 벽
     const inSunNow = this.inSun(this.plane.x, this.plane.y);
     const gv = this.gustVy();
-    const { px, py } = stepPlane(cfg, this.plane, dt, { wet: this.wet, gustVy: gv, inSun: inSunNow });
+    const air = gv + this.thermalVy(this.plane.x, this.plane.y);
+    const { px, py } = stepPlane(cfg, this.plane, dt, { wet: this.wet, gustVy: air, inSun: inSunNow });
     if (this.invuln > 0) this.invuln -= dt;
 
     // 4. 위험 요소 갱신
@@ -249,6 +279,15 @@ export class World {
         }
       }
     }
+    // 바다에 닿아 있으면 파도에 젖음
+    const onSea = p.y >= cfg.world.seaTop - r - 0.5;
+    if (onSea && this.wet < 100) {
+      const before = this.stage;
+      this.wet = Math.min(100, this.wet + cfg.flight.seaWet * dt);
+      if (!this.onSea) this.events.push({ type: 'sea' });
+      if (this.stage !== before && this.stage < 4) this.events.push({ type: 'stage', up: true, stage: this.stage });
+    }
+    this.onSea = onSea;
     const inSunAfter = this.inSun(p.x, p.y);
     if (inSunAfter && sunOpen && this.wet < 100) {
       if (!this.wasInSun) {
@@ -314,6 +353,13 @@ export class World {
         if (Math.abs(p.x - b.x) < cfg.bolt.nearExperience && !this.inSun(p.x, p.y)) this.experienced[b.kind] = true;
       }
       if (ph === 'done') this.bolts.splice(i, 1);
+    }
+    // 공기 기둥
+    for (let i = this.thermals.length - 1; i >= 0; i--) {
+      const t = this.thermals[i];
+      t.x -= scroll * dt;
+      t.age += dt;
+      if (t.x + t.w < -20) this.thermals.splice(i, 1);
     }
     // 돌풍
     if (this.gust) {
@@ -414,6 +460,19 @@ export class World {
         this.spawnGust(this.inGrace('gust'));
         this.nextGust = t + cfg.gust.warn + cfg.gust.durMax + sample(cfg.curve.gustInterval, ic);
       }
+    }
+
+    // 공기 기둥 (상승기류 / 하강기류)
+    if (flightParams(cfg).thermals && t >= this.nextThermal) {
+      const down = t >= cfg.flight.downAfter && this.rng.next() < 0.3;
+      this.thermals.push({
+        x: W + 60,
+        w: this.rng.range(50, 90),
+        top: down ? 40 : this.rng.range(60, 300),
+        up: !down,
+        age: 0,
+      });
+      this.nextThermal = t + cfg.flight.thermalEvery * this.rng.range(0.7, 1.3);
     }
 
     // 햇살 구멍
@@ -664,7 +723,7 @@ export class World {
         }
         if (sun) sun.x = this.sun!.x - sunVx * t;
         const inS = sun ? this.inSun(p.x, p.y, sun, sun.age + t) : false;
-        const g = gust ? this.gustVy(gust, gust.age + t) : 0;
+        const g = (gust ? this.gustVy(gust, gust.age + t) : 0) + this.thermalVy(p.x, p.y, scroll * t);
         const ox = p.x;
         stepPlane(cfg, p, STEP, { wet: worstWet, gustVy: g, inSun: inS });
         t += STEP;
