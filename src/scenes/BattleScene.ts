@@ -132,7 +132,7 @@ export class BattleScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: '14px', color: COLORS.dim, lineSpacing: 4,
     }).setDepth(6);
     this.infoText = this.add.text(PANEL_X, TOP + 70, '', { fontFamily: FONT, fontSize: '15px', color: COLORS.text, lineSpacing: 5, wordWrap: { width: 260 } }).setDepth(6);
-    this.previewText = this.add.text(PANEL_X, TOP + 250, '', { fontFamily: FONT, fontSize: '15px', color: '#ffd966', lineSpacing: 5, wordWrap: { width: 260 } }).setDepth(6);
+    this.previewText = this.add.text(PANEL_X, TOP + 236, '', { fontFamily: FONT, fontSize: '15px', color: '#ffd966', lineSpacing: 5, wordWrap: { width: 260 } }).setDepth(6);
     this.add.text(PANEL_X, 540 - 118, '조작: 아군 클릭 → 파란 칸 클릭(이동)\n→ 빨간 적 클릭(공격) 또는 [대기]\n우클릭/ESC: 취소', {
       fontFamily: FONT, fontSize: '12px', color: COLORS.dim, lineSpacing: 3,
     }).setDepth(6);
@@ -272,13 +272,13 @@ export class BattleScene extends Phaser.Scene {
     this.mode = 'menu';
     this.drawOverlay();
     // 행동 메뉴는 오른쪽 패널에 고정해서 맵(특히 적)을 가리지 않게 한다
-    const hint = this.add.text(PANEL_X, 540 - 190, this.targets.length ? '빨간 칸의 적을 클릭해 공격' : '공격할 수 있는 적이 없어요', {
+    const hint = this.add.text(PANEL_X, 540 - 182, this.targets.length ? '빨간 칸의 적을 클릭해 공격' : '공격할 수 있는 적이 없어요', {
       fontFamily: FONT, fontSize: '14px', color: this.targets.length ? '#ffd966' : COLORS.dim,
     }).setDepth(8);
     this.menu = [
       hint,
-      this.button(PANEL_X + 62, 540 - 150, 116, '대기', () => this.finishAction()),
-      this.button(PANEL_X + 198, 540 - 150, 116, '취소', () => this.cancel()),
+      this.button(PANEL_X + 62, 540 - 148, 116, '대기', () => this.finishAction()),
+      this.button(PANEL_X + 198, 540 - 148, 116, '취소', () => this.cancel()),
     ];
   }
 
