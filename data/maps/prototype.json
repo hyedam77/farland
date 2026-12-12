@@ -3,26 +3,29 @@
   "victory": "해적 전멸",
   "defeat": "토리가 쓰러짐",
   "leader": "tori",
-  "legend": { ".": "plain", "f": "forest", "#": "rock" },
+  "legend": {".": "plain", "f": "forest", "#": "rock"},
   "tiles": [
-    "............",
-    "..ff....#...",
-    "..ff....#..f",
-    "......f.....",
-    "..#...ff....",
-    "......f..##.",
-    ".f..........",
-    ".f....##..f.",
-    "............"
+    "..f......",
+    ".....#.f.",
+    ".....#...",
+    ".##......",
+    "....f..#.",
+    "...fff.#.",
+    ".........",
+    ".........",
+    ".ff......",
+    ".ff.#....",
+    "......ff.",
+    "........."
   ],
   "units": [
-    { "id": "tori",   "name": "토리", "team": "ally",  "x": 1,  "y": 4, "hp": 22, "atk": 8, "def": 3, "skl": 7, "agi": 7, "move": 5, "range": [1, 1] },
-    { "id": "pepper", "name": "페퍼", "team": "ally",  "x": 0,  "y": 5, "hp": 28, "atk": 7, "def": 6, "skl": 4, "agi": 3, "move": 4, "range": [1, 1] },
-    { "id": "lumi",   "name": "루미", "team": "ally",  "x": 0,  "y": 3, "hp": 17, "atk": 9, "def": 2, "skl": 8, "agi": 5, "move": 4, "range": [1, 2] },
-    { "id": "p1",     "name": "해적", "team": "enemy", "x": 8,  "y": 3, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1] },
-    { "id": "p2",     "name": "해적", "team": "enemy", "x": 9,  "y": 6, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1] },
-    { "id": "p3",     "name": "해적", "team": "enemy", "x": 10, "y": 1, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1] },
-    { "id": "archer", "name": "해적 궁수", "team": "enemy", "x": 11, "y": 4, "hp": 11, "atk": 6, "def": 1, "skl": 6, "agi": 5, "move": 4, "range": [2, 2] },
-    { "id": "boss",   "name": "두목 고등어", "team": "enemy", "x": 11, "y": 7, "hp": 20, "atk": 9, "def": 3, "skl": 5, "agi": 3, "move": 3, "range": [1, 1], "ai": "guard" }
+    {"id": "tori", "name": "토리", "team": "ally", "x": 4, "y": 10, "hp": 22, "atk": 8, "def": 3, "skl": 7, "agi": 7, "move": 5, "range": [1, 1]},
+    {"id": "pepper", "name": "페퍼", "team": "ally", "x": 5, "y": 11, "hp": 28, "atk": 7, "def": 6, "skl": 4, "agi": 3, "move": 4, "range": [1, 1]},
+    {"id": "lumi", "name": "루미", "team": "ally", "x": 3, "y": 11, "hp": 17, "atk": 9, "def": 2, "skl": 8, "agi": 5, "move": 4, "range": [1, 2]},
+    {"id": "p1", "name": "해적", "team": "enemy", "x": 3, "y": 3, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1]},
+    {"id": "p2", "name": "해적", "team": "enemy", "x": 6, "y": 2, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1]},
+    {"id": "p3", "name": "해적", "team": "enemy", "x": 1, "y": 1, "hp": 12, "atk": 6, "def": 2, "skl": 4, "agi": 4, "move": 4, "range": [1, 1]},
+    {"id": "archer", "name": "해적 궁수", "team": "enemy", "x": 4, "y": 0, "hp": 11, "atk": 6, "def": 1, "skl": 6, "agi": 5, "move": 4, "range": [2, 2]},
+    {"id": "boss", "name": "두목 고등어", "team": "enemy", "x": 7, "y": 0, "hp": 20, "atk": 9, "def": 3, "skl": 5, "agi": 3, "move": 3, "range": [1, 1], "ai": "guard"}
   ]
 }
